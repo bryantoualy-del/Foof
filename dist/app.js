@@ -1,0 +1,389 @@
+import {identity, spellById, spells, slotMax, techniques, elements, statusList} from './catalogue.js';
+import {openStore, armor, mod, attackRoll, disabled, key} from './moteur.js';
+import {tableClient} from './connect.js';
+
+const root=document.querySelector('#mock'), dialog=document.querySelector('#dialogue'), ribbon=document.querySelector('#resolution');
+const store=openStore(localStorage);
+let network, tab='Combat', active='fouet', filter='all', lastNotice=0, cleanup=0, stage, submitForm, extraForm;
+const state=()=>store.getState(), view=()=>network?.view()??{targets:[]};
+const tabs=['Combat','Grimoire','Personnage','Inventaire','Notes'];
+const damageTypes=['acide','contondant','force','feu','foudre','froid','nécrotique','perforant','poison','psychique','radiant','tonnerre','tranchant'];
+const loadedIcons=['acide','contondant','feu','foudre','froid','psychique','tonnerre'];
+const glyphs={regard:'◉',tele:'✥',maintien:'◉',bouclier:'⛨',contre:'ϟ',instinct:'◈',absorption:'◇',sommeil:'☽',suggestion:'◉',banni:'◇',armure:'⛨',main:'✥',immo:'✥',presti:'✧',charme:'◉',monstre:'◉',amis:'◉'};
+const times={action:'Action',bonus:'Action bonus',reaction:'Réaction'};
+const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const button=(text,cmd,id='',style='quiet',off=false)=>`<button type="button" class="${style}" data-cmd="${cmd}" data-id="${escape(id)}"${off?' disabled':''}>${text}</button>`;
+const icon=type=>loadedIcons.includes(type)?`<img alt="" src="./assets/degats_${type}_64.png">`:'';
+const glyph=(id,type)=>`<span class="glyph ${type==='feu'||type==='contondant'?'amber':''}" aria-hidden="true">${icon(type)||glyphs[id]||'◇'}</span>`;
+const field=(name,title,options='')=>`<label class="field">${title}<input name="${name}" ${options}></label>`;
+const check=(name,title,selected=false)=>`<label class="check"><input type="checkbox" name="${name}" ${selected?'checked':''}>${title}</label>`;
+const select=(name,title,options,value)=>`<label class="field">${title}<select name="${name}">${options.map(([id,n])=>`<option value="${escape(id)}"${String(value)===String(id)?' selected':''}>${escape(n)}</option>`).join('')}</select></label>`;
+const choices=[['normal','Normal'],['adv','Avantage'],['dis','Désavantage'],['manual','Jet manuel']];
+const modeForm=(mode=state().style)=>`<div class="data-grid">${select('mode','Mode de jet',choices,mode)}${field('manual','d20 manuel','type="number" min="1" max="20" inputmode="numeric"')}</div>`;
+const numeric=(f,key)=>Number(f.get(key));
+const selected=()=>allTargets().find(t=>t.id===state().targetId);
+function allTargets(){
+ const local=state().targets;
+ return [...new Map([...view().targets,...local].map(t=>[t.id,t])).values()];
+}
+function nameTarget(id){return state().targets.find(t=>t.id===id)?.name??view().targets.find(t=>t.id===id)?.name??id;}
+function savedTargets(title='Cible',value=state().targetId){
+ return select('target',title,[['','Saisie manuelle'],...allTargets().map(t=>[t.id,t.name])],value);
+}
+function getTarget(f){
+ const name=String(f.get('freeTarget')||'').trim();
+ if(name){
+  const found=allTargets().find(t=>t.name.toLowerCase()===name.toLowerCase());
+  return {id:found?.id??'nom:'+name.toLowerCase(),name};
+ }
+ return allTargets().find(t=>t.id===f.get('target'));
+}
+function resultMarkup(result){
+ return `<strong>${escape(result.title)}</strong><p>${escape(result.summary)}</p>${(result.marks??[]).map(m=>`<span class="mark">${icon(m.type)} ${m.damage} ${escape(m.type)}${m.target?' · '+escape(m.target):''}</span>`).join('')}`;
+}
+function showResult(result,banner='Résolution confirmée'){
+ if(!result)return;
+ const token=++lastNotice;clearTimeout(cleanup);stage?.remove();ribbon.hidden=false;
+ const finish=()=>{if(token!==lastNotice)return;ribbon.innerHTML=resultMarkup(result);stage?.remove();cleanup=setTimeout(()=>{if(token===lastNotice)ribbon.hidden=true;},5400);};
+ if(!result.fx||state().reduce||matchMedia('(prefers-reduced-motion: reduce)').matches){finish();return;}
+ ribbon.innerHTML=`<strong>${escape(result.title)}</strong><p>${escape(banner)}</p>`;
+ requestAnimationFrame(()=>requestAnimationFrame(()=>{
+  if(token!==lastNotice)return;
+  stage=document.createElement('div');stage.className='fx-stage active '+result.fx;stage.setAttribute('aria-hidden','true');stage.innerHTML='<i></i><i></i><i></i>';document.body.append(stage);
+  cleanup=setTimeout(finish,result.fx==='trait'?500:760);
+ }));
+}
+function message(title,summary){showResult({title,summary,marks:[]});}
+function go(type,payload,banner){const result=store.run(type,payload).result;showResult(result,banner);return result;}
+function open(title,body,save,cta='Valider',extra=''){
+ const cancel=button('Fermer','close');
+ submitForm=save;extraForm=null;
+ dialog.innerHTML=`<form><h2>${escape(title)}</h2>${body}<div class="form-error" data-error role="alert"></div><div class="buttons">${extra}${cancel}${save?`<button class="primary" type="submit">${cta}</button>`:''}</div></form>`;
+ if(!dialog.open)dialog.showModal();
+}
+function head(){
+ const n=view();
+ const label=n.connected?'● Table Libre':'○ Autonome';
+ return `<header class="apphead"><div class="brand"><img src="./assets/embleme.webp" alt=""><div><h1>Foof Houn</h1><small>Magicien 8 · École de l’enchantement</small></div></div><nav class="tabs" aria-label="Onglets">${tabs.map(n=>`<button data-cmd="tab" data-id="${n}" class="${tab===n?'on':''}" ${tab===n?'aria-current="page"':''}>${n}</button>`).join('')}</nav><button class="connected" data-cmd="connect">${label}<small>${n.connected?escape(n.room||'RPG Connect'):'RPG Connect'}</small></button></header>`;
+}
+function stats(){
+ const s=state(), hp=100*s.hp/s.max;
+ return `<section class="stats" aria-label="État du personnage">
+ <div class="stat"><small>Points de vie</small><button data-cmd="health"><strong>${s.hp} <small>/ ${s.max}</small></strong></button><div class="hpbar" style="width:${hp}%"></div></div>
+ <div class="stat"><small>PV temporaires</small><button data-cmd="health"><strong>${s.temp}</strong></button></div>
+ <div class="stat"><small>CA</small><button data-cmd="effects"><strong>${armor(s)}</strong></button></div>
+ <div class="stat"><small>Initiative</small><button data-cmd="initiative"><strong>${s.initiative??'+0'}</strong></button></div>
+ <div class="stat"><small>Concentration</small><button data-cmd="effects"><strong class="word">${escape(s.concentration?.name||'Aucune')}${s.checks.length?' · JdS':''}</strong></button></div>
+ <div class="stat"><small>États actifs</small><button data-cmd="conditions"><strong class="word">${s.statuses.length||s.exhaustion?`${s.statuses.length} état${s.statuses.length!==1?'s':''}${s.exhaustion?' · Fatigue '+s.exhaustion:''}`:'Aucun'}</strong></button></div></section>`;
+}
+function slots(){
+ return `<section class="panel panel-body"><div class="panel-head"><h2>Emplacements</h2><small>Disponibles</small></div>${slotMax.slice(1).map((max,i)=>`<div class="slot"><small style="text-align:left">Niv. ${i+1}</small><div class="pips" aria-hidden="true">${Array.from({length:max},(_,j)=>`<i class="pip ${j>=state().slots[i+1]?'used':''}"></i>`).join('')}</div><small>${state().slots[i+1]}/${max}</small></div>`).join('')}</section>`;
+}
+const combatActions={regard:['Regard hypnotique','SAG DD 16 · 1,5 m'],maintien:['Maintenir le regard','Action · prolonger'],tele:['Télékinésiste','FOR · Attraction ou répulsion'],trait:['Trait de feu','+8 · 2d10 feu'],piqure:['Piqûre mentale','INT DD 16 · 2d6 psychique'],boule:['Boule de feu','DEX DD 16 · 8d6 feu'],staff:['Bâton','+2 · 1d6 − 1 contondant'],bouclier:['Bouclier','+5 CA · Jusqu’au prochain tour'],contre:['Contresort','Interrompre une incantation'],instinct:['Charme instinctif','SAG DD 16 · Avant la touche'],absorption:['Absorption des éléments','Résistance · Sur dégâts élémentaires']};
+function quick(id){
+ const [title,subtitle]=combatActions[id], type=id==='staff'?'contondant':spellById[id]?.element;
+ const time=techniques[id]?.time??spellById[id]?.time??'action', s=state();
+ const off=disabled(s)||!s.economy[time]||(s.closed&&time!=='reaction');
+ return `<button class="action ${id==='regard'||id==='maintien'?'selected':''} ${off?'unavailable':''}" data-cmd="ability" data-id="${id}">${glyph(id,type)}<span><b>${title}</b><small>${subtitle}</small></span></button>`;
+}
+function combat(){
+ const s=state(), n=view(), t=selected(), warning=s.checks[0], watch=s.gaze;
+ const focus=warning?`<div class="panel-head"><h3>Concentration · DD ${warning.dc}</h3>${button('Faire le JdS','conc',warning.id)}</div><p class="detail-text">${warning.damage} dégâts confirmés · Constitution ${mod(1)}</p>`:watch?`<div class="panel-head"><h3>Regard hypnotique</h3>${button('Interrompre','gaze-end')}</div><p class="detail-text">${escape(watch.targetName)} · fin du tour ${watch.endTurn} · maintenir avec une action</p>`:`<div class="panel-head"><h3>${s.effects.length?'Effets en cours':'Regard hypnotique'}</h3>${s.effects.length?button('Suivre','effects'):''}</div><p class="detail-text">${s.effects.length?escape(s.effects.slice(-2).map(e=>e.name).join(' · ')):'SAG DD 16. En cas d’échec, la cible est charmée, neutralisée et sa vitesse tombe à 0. Le maintien utilise une action.'}</p>`;
+ return `<div class="layout"><aside class="panel portrait" aria-label="Portrait de Foof Houn"><div class="portrait-copy"><h2>L’Ermite<br>des Arcanes</h2><small>Humain · Loyal Neutre</small></div></aside><div class="center">
+ <section class="panel panel-body"><div class="panel-head"><h2>Actions rapides</h2><small>${s.closed?'Tour terminé':n.session?.name?escape(n.session.name):'Tour local'}</small></div>
+ <button class="target" data-cmd="target"><span class="caret">◎</span><strong>${escape(t?.name??'Choisir la cible')}</strong><span class="distance">${Number.isFinite(t?.distance)?escape(t.distance)+' m':''}</span><span class="caret">⌄</span></button>
+ <div class="economy">${Object.entries(times).map(([k,name])=>`<div>${name}<i>${!disabled(s)&&s.economy[k]&&(!s.closed||k==='reaction')?'● Disponible':'○ Utilisée'}</i></div>`).join('')}<div>Déplacement<i>${s.economy.movement} m restants</i></div></div>
+ <div class="action-grid">${[s.gaze?'maintien':'regard','tele','trait','piqure','boule','staff'].map(quick).join('')}</div>
+ <div class="subactions">${['Esquive','Désengagement','Course','Aide'].map(n=>button(n,'basic',n,'')).join('')}${button('Autres','more','','')}</div></section>
+ <section class="panel panel-body focus">${focus}</section></div><div class="side">${slots()}
+ <section class="panel panel-body"><div class="panel-head"><h2>Réactions</h2></div><div class="reaction-list">${['bouclier','contre','instinct','absorption'].map(quick).join('')}</div></section></div></div>`;
+}
+function spellSummary(s){
+ const hit=s.kind==='save'?'JdS '+s.ability+' · DD 16':s.kind==='attack'?'Attaque de sort +8':s.kind==='counter'?'Test d’INT +5':s.kind==='pool'?'Réserve de PV':s.targets;
+ const dice=s.dice?` · ${s.dice[0]}d${s.dice[1]}${s.element?' '+s.element:''}`:'';
+ return hit+dice;
+}
+function book(){
+ const s=state(), chosen=spellById[active], visible=spells.filter(x=>filter==='all'||x.level===Number(filter));
+ return `<div class="book"><section class="panel book-list"><div class="panel-head"><h2>Grimoire</h2>${button(s.prepared.length+' / 13 préparés','prepare','','quiet')}</div>
+ <div class="filters">${['Tous','Mineurs','Niv. 1','Niv. 2','Niv. 3','Niv. 4'].map((n,i)=>`<button class="${filter===(i?String(i-1):'all')?'on':''}" data-cmd="filter" data-id="${i?i-1:'all'}">${n}</button>`).join('')}</div>
+ <div class="records">${visible.map(x=>`<button data-cmd="spell" data-id="${x.id}" class="record ${x.id===active?'on':''}">${glyph(x.id,x.element)}<span><b>${x.name}</b><small>${times[x.time]} · ${x.concentration?'Concentration':spellSummary(x)}</small></span><small>${x.level?'Niv. '+x.level:'Mineur'}</small></button>`).join('')}</div></section>
+ <article class="paper"><div class="spellhead"><div><small>${chosen.level?'NIVEAU '+chosen.level:'SORT MINEUR'} · ${chosen.school.toUpperCase()}</small><h2>${chosen.name}</h2></div>${glyph(chosen.id,chosen.element)}</div>
+ <div class="spellfacts">${[['Incantation',times[chosen.time]],['Portée',chosen.range],['Composantes',chosen.components],['Durée',(chosen.concentration?'Concentration · ':'')+chosen.duration],['Cibles',chosen.targets],['Résolution',spellSummary(chosen)]].map(([n,v])=>`<div><small>${n}</small>${v}</div>`).join('')}</div><hr>
+ <h3>${chosen.ability?'Sauvegarde '+({INT:'d’intelligence',SAG:'de sagesse',CHA:'de charisme',DEX:'de dextérité'}[chosen.ability])+' · DD 16':'Effet'}</h3><p>${chosen.notes}</p>
+ ${chosen.plus||chosen.extraTarget?'<hr><h3>À un niveau supérieur</h3><p>'+(chosen.extraTarget?'Une cible supplémentaire par niveau au-delà du niveau du sort.':`+${chosen.plus}d${chosen.dice[1]} par niveau d’emplacement supérieur.`)+'</p>':''}
+ <div class="cast-row"><div><small>Emplacements utilisables</small>${chosen.level?(s.prepared.includes(chosen.id)?s.slots.slice(chosen.level).reduce((a,b)=>a+b,0):'Sort non préparé'):'À volonté'}</div>${button('Lancer le sort','ability',chosen.id,'primary')}</div></article></div>`;
+}
+function person(){
+ const s=state();
+ return `<section class="panel utility"><div class="panel-head"><h2>Personnage</h2>${button('Réglages','settings')}</div><div class="info-grid">
+ <div class="box"><h3>Caractéristiques</h3><ul class="compact">${Object.entries(identity.scores).map(([id,value])=>`<li><strong>${id} · ${value}</strong><span>JdS ${mod(identity.saves[id])} ${['INT','SAG'].includes(id)?'•':''}</span></li>`).join('')}</ul><p>Maîtrise +3 · Magie +8 · DD 16 · ${s.hitDice}/8 dés de vie d6</p><p>Inspiration : ${s.inspiration?'disponible':'aucune'} ${button(s.inspiration?'Retirer':'Ajouter','inspire')}</p></div>
+ <div class="box"><h3>Compétences</h3><ul class="compact">${Object.entries(identity.skills).map(([name,value])=>`<li><span>${identity.trained.includes(name)?'◆ ':''}${name}</span>${button(mod(value),'skill',name,'icon-btn')}</li>`).join('')}</ul></div>
+ <div class="box"><h3>Origine et maîtrises</h3><p>Humain · Ermite · Loyal Neutre</p><p>Commun, elfique · Kit d’herboriste</p><p>${identity.weapons.join(', ')}</p><p>Passifs : Perception 12 · Intuition 12 · Investigation 15</p><h3>Aptitudes</h3><p><strong>Enchanteur érudit.</strong> Temps et coût de copie des enchantements divisés par deux.</p><p><strong>Découverte.</strong> La réclusion de Foof lui a révélé un secret à définir avec le MJ.</p><p><strong>Télékinésiste.</strong> ${s.teleAbility?'DD '+(11+Math.floor((identity.scores[s.teleAbility]-10)/2)):'Caractéristique à confirmer'}. ${s.handKnown===null?'Portée de Main de mage à confirmer.':s.handKnown?'Main de mage : 18 m.':'Main de mage : 9 m.'}</p></div></div></section>`;
+}
+function inventory(){return `<section class="panel utility"><div class="panel-head"><h2>Inventaire</h2>${button('Ajouter','gear')}</div><ul class="compact">${state().gear.map(x=>`<li><strong>${escape(x.name)}</strong><span>${button('× '+x.qty+' · Modifier','gear',x.id,'icon-btn')}</span></li>`).join('')}</ul></section>`;}
+function notes(){return `<section class="panel utility"><div class="panel-head"><h2>Notes</h2>${button('Sauvegardes','backup')}</div><label class="field">Notes de session<textarea id="notes" placeholder="Secrets, lieux, pistes et idées de Foof…">${escape(state().notes)}</textarea></label><p id="notes-status" class="muted">Les notes restent sur cet appareil.</p><p><a class="doclink" href="./documentation/GUIDE.md" target="_blank" rel="noopener">Guide rapide</a></p><h3>Journal local</h3><ul class="compact journal">${state().history.slice(-15).reverse().map(x=>`<li><strong>${escape(x.title)}</strong><small>${escape(x.summary)}</small></li>`).join('')}</ul></section>`;}
+function render(){
+ const old=document.querySelector('.records')?.scrollTop, textarea=document.querySelector('#notes');
+ const draft=textarea?.value;
+ const n=view(), s=state(), label=n.turnKey?'Fin de tour →':s.closed?'Nouveau tour →':'Fin de tour →';
+ const footer=`<footer class="bottom"><p><small>${escape(store.warning()||n.delivery?.text||n.status||'Autonome')} · Tour ${s.turn}${s.closed?' terminé':''}</small></p>${button('Jets et sauvegardes','roll')}${button('Repos','rest')}${button(label,'turn','','primary')}</footer>`;
+ if(textarea&&document.activeElement===textarea)return;
+ root.innerHTML=head()+stats()+({Combat:combat,Grimoire:book,Personnage:person,Inventaire:inventory,Notes:notes}[tab])()+footer;
+ if(draft!==undefined&&tab==='Notes')document.querySelector('#notes').value=draft;
+ const records=document.querySelector('.records');if(records&&old!=null)records.scrollTop=old;
+}
+const verdicts=[['fail','Échec'],['pass','Réussite'],['immune','Immunité'],['roll','Lancer ici']];
+const localSaveFields=(i='')=>`<div class="data-grid" data-local-save hidden>${field('save-mod'+i,'Modificateur JdS','type="number" min="-20" max="20" value="0"')}${select('save-mode'+i,'Mode du JdS',choices.slice(0,3),'normal')}</div>`;
+function attackDialog(spell,opportunity=false){
+ const id=spell?.id??'staff', title=spell?.name??'Bâton';
+ let tracked;
+ open(title,`<p class="summary">${spell?.notes??'Corps à corps · +2 à l’attaque · 1d6 − 1 (1d8 − 1 à deux mains).'} La touche se décide à la table.</p>${modeForm()}${id==='staff'?check('twoHands','Bâton à deux mains')+check('reaction','Attaque d’opportunité',opportunity):''}`,f=>{
+  const mode=f.get('mode'), rolled=attackRoll(state(),mode,numeric(f,'manual'));
+  tracked={id,mode,rolled,twoHands:f.has('twoHands'),reaction:f.has('reaction')};
+  open(title,`<p class="summary">Attaque ${rolled.natural+(spell?8:2)} · d20 [${rolled.dice.join(', ')}] · Confirme le résultat annoncé par le MJ.</p>${select('verdict','Résolution de l’attaque',[['hit','Touché'],['miss','Raté'],['critical','Critique']],rolled.natural===20?'critical':rolled.natural===1?'miss':'hit')}`,g=>{
+   const verdict=g.get('verdict');go(spell?'cast':'weapon',{...tracked,verdict},verdict==='critical'?'Critique confirmé':verdict==='hit'?'Touché confirmé':'Raté confirmé');
+  },'Résoudre');
+  return false;
+ },'Lancer le d20');
+}
+function targetRows(kind,index,t){
+ const prefix=kind==='pool'?'pool':'cast';
+ const characters=[['','Nom libre'],...allTargets().map(x=>[x.id,x.name])];
+ return `<fieldset class="cast-target" data-index="${index}"><legend>Cible ${index+1}</legend>
+ <div class="data-grid">${select(prefix+'-id-'+index,'Cible connue',characters,t?.id)}${field(prefix+'-name-'+index,'Ou nom libre','maxlength="100"')}</div>
+ ${kind==='pool'?`<div class="data-grid">${field('hp-'+index,'PV actuels','type="number" min="0" max="9999"')}${check('immune-'+index,'Immunisée')}</div>`:
+ `<div class="data-grid">${select('save-'+index,'Sauvegarde confirmée',verdicts,'fail')}${kind==='banni'?check('native-'+index,'Originaire de ce plan',true):spellById[kind]?.element?select('defense-'+index,'Défense',[['normal','Normale'],['resist','Résistance'],['vulnerable','Vulnérabilité']],'normal'):''}</div>${localSaveFields('-'+index)}`}
+ </fieldset>`;
+}
+function spellDialog(spell){
+ if(spell.kind==='attack'){attackDialog(spell);return;}
+ const s=state(), l=spell.level, available=l?slotMax.flatMap((_,i)=>i>=l&&s.slots[i]>0?[[i,'Niveau '+i+' · '+s.slots[i]+' disponible(s)']]:[]):[];
+ if(l&&(!available.length||!s.prepared.includes(spell.id)))throw Error(s.prepared.includes(spell.id)?'Aucun emplacement utilisable.':'Ce sort n’est pas préparé.');
+ const targeted=['save','pool'].includes(spell.kind);
+ const first=selected();
+ let body=`<p class="summary">${spell.notes}</p>${l?select('level','Emplacement',available,available[0][0]):''}`;
+ if(spell.concentration&&s.concentration)body+=check('replace','Remplacer la concentration sur '+escape(s.concentration.name));
+ if(targeted){
+  body+=`<div data-rows>${targetRows(spell.kind==='pool'?'pool':spell.id,0,first)}</div>`;
+  if(spell.extraTarget||spell.kind==='pool'||['mains','boule'].includes(spell.id))body+=button('+ Ajouter une cible','add-target','','quiet');
+ }
+ if(['armor','utility'].includes(spell.kind))body+=`<div class="data-grid">${savedTargets('Cible facultative',null)}${field('freeTarget','Ou saisir un nom','maxlength="100"')}</div>`;
+ if(spell.kind==='armor')body+=check('eligible','Le bénéficiaire est consentant et sans armure.');
+ if(spell.kind==='shield')body+=check('eligible','J’ai été touché ou ciblé par Projectile magique.');
+ if(spell.kind==='absorb')body+=`<div class="data-grid">${select('element','Type de dégâts déclencheur',elements.map(x=>[x,x]),'feu')}${field('amount','Dégâts bruts (facultatif)','type="number" min="0" max="999"')}</div>`;
+ if(spell.kind==='counter')body+=`${field('enemyLevel','Niveau du sort adverse (0 à 9)','type="number" min="0" max="9" required')}${modeForm()}`;
+ if(['suggestion','presti','amis'].includes(spell.id))body+=field('note','Effet déclaré à la table','maxlength="100"');
+ if(spell.id==='main')body+=check('invisible','Rendre la main invisible');
+ open(spell.name,body,f=>{
+  const prefix=spell.kind==='pool'?'pool':'cast';
+  const targets=targeted?[...dialog.querySelectorAll('.cast-target')].flatMap(row=>{
+   const i=row.dataset.index,id=f.get(prefix+'-id-'+i),name=String(f.get(prefix+'-name-'+i)||'').trim();
+   const target=name?{id:'nom:'+name.toLowerCase(),name}:allTargets().find(t=>t.id===id);
+   if(!target){if(row===dialog.querySelector('.cast-target'))throw Error('Choisis la première cible.');return [];}
+   if(spell.kind==='pool'&&!String(f.get('hp-'+i)).length&&!f.has('immune-'+i))throw Error('Saisis les PV connus ou confirme l’immunité.');
+   return [{...target,result:f.get('save-'+i),hp:numeric(f,'hp-'+i),immune:f.has('immune-'+i),native:f.has('native-'+i),resist:f.get('defense-'+i)==='resist',vulnerable:f.get('defense-'+i)==='vulnerable',modifier:numeric(f,'save-mod-'+i),advantage:f.get('save-mode-'+i)}];
+  }):[getTarget(f)].filter(Boolean);
+  if(spell.id==='suggestion'&&!String(f.get('note')??'').trim())throw Error('Indique la suggestion annoncée.');
+  go('cast',{id:spell.id,level:numeric(f,'level'),replace:f.has('replace'),eligible:f.has('eligible'),targets,
+   element:f.get('element'),amount:f.get('amount'),enemyLevel:numeric(f,'enemyLevel'),mode:f.get('mode'),manual:numeric(f,'manual'),note:f.get('note'),invisible:f.has('invisible')},
+   spell.kind==='save'?'Sauvegardes confirmées':spell.kind==='shield'?'Réaction confirmée':'Incantation confirmée');
+ },'Lancer le sort');
+ extraForm=()=>{
+  const rows=dialog.querySelector('[data-rows]');
+  if(!rows)return;
+  const max=spell.extraTarget?1+Number(dialog.querySelector('[name=level]').value)-l:16;
+  if(rows.children.length>=max)throw Error('Limite de cibles atteinte pour ce niveau.');
+  rows.insertAdjacentHTML('beforeend',targetRows(spell.kind==='pool'?'pool':spell.id,rows.children.length));
+ };
+}
+function techniqueDialog(id){
+ const a=techniques[id],s=state();
+ if(id==='tele'&&!s.teleAbility){settings();return;}
+ const dc=id==='tele'?11+Math.floor((identity.scores[s.teleAbility]-10)/2):16;
+ const status=id==='maintien'?check('eligible','La cible peut toujours me voir ou m’entendre et reste à 1,5 m.'):
+ `<div class="data-grid">${savedTargets()}${field('freeTarget','Ou saisir un nom','maxlength="100"')}</div>
+ ${check('eligible',id==='instinct'?'L’attaque me vise, le résultat est inconnu et une autre cible est à portée.':id==='regard'?'La cible est à 1,5 m, je la vois et elle me voit ou m’entend.':'Je vois la cible et elle est à 9 m ou moins.')}
+ ${select('verdict','JdS '+(id==='tele'?'FOR':'SAG')+' DD '+dc,id==='tele'?[...verdicts.slice(0,2),['voluntary','Échec volontaire'],['roll','Lancer ici']]:verdicts,'fail')}${localSaveFields()}`;
+ open(a.name,`<p class="summary">${a.notes}</p>${status}
+ ${id==='tele'?select('direction','Déplacement',[['toward','Attirer de 1,5 m'],['away','Repousser de 1,5 m']],'toward'):''}
+ ${id==='instinct'?field('note','Créature la plus proche à portée','maxlength="100"'):''}`,f=>{
+  go('technique',{id,target:getTarget(f),eligible:f.has('eligible'),verdict:f.get('verdict')==='voluntary'?'fail':f.get('verdict'),direction:f.get('direction'),note:f.get('note'),modifier:numeric(f,'save-mod'),advantage:f.get('save-mode')},'Sauvegarde confirmée');
+ },id==='maintien'?'Maintenir':'Confirmer à la table');
+}
+function ability(id){
+ const s=state(),time=techniques[id]?.time??spellById[id]?.time??'action';
+ if(disabled(s)||!s.economy[time]||(s.closed&&time!=='reaction'))throw Error(times[time]+' indisponible.');
+ if(id==='staff')attackDialog();
+ else if(techniques[id])techniqueDialog(id);
+ else if(spellById[id])spellDialog(spellById[id]);
+}
+function rest(){
+ const s=state();
+ open('Repos',`<p class="summary">Dés de vie : ${s.hitDice}/8. Restauration arcanique : ${s.recoveryUsed?'déjà utilisée':s.recoveryOpen?'disponible':'après un repos court'}.</p>
+ <div class="data-grid">${select('kind','Type de repos',[['short','Repos court · 1 h'],['long','Repos long · 8 h']],'short')}
+ ${field('dice','Dés de vie à dépenser (repos court)',`type="number" min="0" max="${s.hitDice}" value="0"`)}</div>
+ ${check('supplies','Repos long avec nourriture et boisson',true)}
+ ${s.recoveryOpen?button('Restauration arcanique','recovery'):''}`,f=>{const kind=f.get('kind');go(kind,{dice:numeric(f,'dice'),supplies:f.has('supplies')});if(kind==='short'&&state().recoveryOpen){recovery();return false;}},'Confirmer le repos');
+}
+function recovery(){
+ const s=state();
+ if(!s.recoveryOpen)throw Error('Termine un repos court pour restaurer des emplacements.');
+ open('Restauration arcanique',`<p class="summary">Tu peux récupérer jusqu’à quatre niveaux cumulés parmi les emplacements dépensés.</p><div class="data-grid">${slotMax.slice(1).map((max,i)=>field('l'+(i+1),'Niveau '+(i+1),`type="number" min="0" max="${max-s.slots[i+1]}" value="0"`)).join('')}</div>`,f=>go('recovery',{plan:[1,2,3,4].map(i=>numeric(f,'l'+i))}),'Récupérer');
+}
+function effects(){
+ const s=state();
+ open('Effets et concentration',`${s.concentration?`<p>Concentration : <strong>${escape(s.concentration.name)}</strong></p>${button('Arrêter la concentration','drop')}`:'<p>Aucune concentration en cours.</p>'}
+ ${s.checks.map(c=>button('JdS CON · DD '+c.dc,'conc',c.id)).join('')}
+ <ul class="compact">${s.effects.map(e=>`<li><div><strong>${escape(e.name)}</strong><small> · ${escape(e.targetName??(e.target==='self'?'Foof':nameTarget(e.target)))}${e.expires?' · '+Math.max(0,e.expires-s.time)+' s':''}</small>${e.instruction?'<p>'+escape(e.instruction)+'</p>':''}</div><div>${e.id==='piqure'?button('Jet −1d4','consume',e.key,'icon-btn'):''}${button(e.id==='immo'?'JdS réussi / fin':'Terminer','expire',e.key,'icon-btn')}</div></li>`).join('')}</ul>
+ ${s.gaze?button('Interrompre le regard','gaze-end'):''}${button('Faire avancer le temps','clock')}`);
+}
+function settings(){
+ const s=state();
+ open('Réglages',`<p class="summary">La fiche ne précise pas quelle caractéristique le don a augmentée. Confirme-la avec le joueur.</p>
+ ${select('ability','Télékinésiste · caractéristique',[['','À confirmer'],...['INT','SAG','CHA'].map(x=>[x,x])],s.teleAbility)}
+ ${select('handKnown','Main de mage déjà connue avant le don',[['','À confirmer'],['yes','Oui · portée 18 m'],['no','Non · portée 9 m']],s.handKnown===null?'':s.handKnown?'yes':'no')}
+ ${select('style','Mode de jet par défaut',choices,s.style)}
+ ${check('reduce','Réduire les animations',s.reduce)}`,f=>store.run('settings',{ability:f.get('ability'),handKnown:f.get('handKnown'),reduce:f.has('reduce'),style:f.get('style')}));
+}
+function connection(){
+ const n=view();
+ open('RPG Connect',`<p class="summary">${escape(n.status??'Autonome')}. Le MJ valide les résultats à la table. Le serveur partage l’état tactique, l’initiative et les tours.</p>
+ ${n.connected?button('Déconnecter','disconnect'):field('invite','Invitation Foof Houn','autocomplete="off" spellcheck="false" required placeholder="RPGCONNECT|wss://…|…"')}
+ ${n.delivery?'<p>'+escape(n.delivery.text)+'</p>':''}`,n.connected?null:f=>network.connect(f.get('invite')),'Connecter');
+}
+function rollDialog(kind,name,bonus){
+ if(kind==='initiative'&&view().initiative){open('Initiative · demande du MJ',modeForm(),f=>showResult(network.initiative(f.get('mode'),numeric(f,'manual'))),'Envoyer au MJ');return;}
+ const s=state();
+ const entries=Object.entries(identity.saves).map(([k,v])=>['save|'+k+'|'+v,'JdS '+k+' '+mod(v)])
+  .concat(Object.entries(identity.skills).map(([k,v])=>['test|'+k+'|'+v,k+' '+mod(v)]),[['test|Intelligence|5','Test d’intelligence +5'],['initiative|Initiative|0','Initiative +0']]);
+ open(name||'Jets et sauvegardes',`${kind?'':select('type','Jet',entries,entries[0][0])}${modeForm()}${s.inspiration?check('use','Dépenser l’inspiration (avantage)'):''}${s.hp===0?button('Sauvegarde contre la mort','death'):''}`,f=>{
+  const [picked,title,value]=kind?[kind,name,bonus]:String(f.get('type')).split('|');
+  go('roll',{kind:picked,name:title,bonus:Number(value),mode:f.has('use')&&f.get('mode')!=='manual'?(f.get('mode')==='dis'?'normal':'adv'):f.get('mode'),manual:numeric(f,'manual'),useInspiration:f.has('use')});
+ },'Lancer le d20');
+}
+function health(){
+ const s=state();
+ open('Points de vie',`<p>${s.hp}/${s.max} PV · ${s.temp} PV temporaires</p>
+ ${select('kind','Opération',[['damage','Appliquer des dégâts'],['heal','Appliquer un soin'],['health','Corriger les PV et PV temporaires']],'damage')}
+ <div class="data-grid">${field('amount','Dégâts bruts / soin','type="number" min="0" max="999" value="0"')}${select('element','Type',[['','Non précisé'],...damageTypes.map(x=>[x,x])],'')}</div>
+ <div class="data-grid">${check('resist','Résistance')}${check('vulnerable','Vulnérabilité')}${check('missile','Projectile magique')}${check('critical','Coup critique')}</div>
+ <div class="data-grid">${field('hp','PV corrigés',`type="number" min="0" max="${s.max}" value="${s.hp}"`)}${field('temp','PV temporaires corrigés',`type="number" min="0" max="999" value="${s.temp}"`)}</div>`,f=>go(f.get('kind'),{amount:numeric(f,'amount'),element:f.get('element'),resist:f.has('resist'),vulnerable:f.has('vulnerable'),missile:f.has('missile'),critical:f.has('critical'),hp:numeric(f,'hp'),temp:numeric(f,'temp')}));
+}
+function more(){
+ open('Autres actions',`<div class="actions">${['Se cacher','Chercher','Utiliser un objet','Préparer une action','Éteindre les flammes'].map(n=>button(n,'basic',n)).join('')}
+ ${button('Déplacement','move')}${button('Ajuster l’économie','economy')}${button('Attaque d’opportunité','opportunity')}${button('Gérer les effets','effects')}${button('Nouveau tour local','local-confirm')}${button('Annuler la dernière opération','undo','', 'quiet',!store.canUndo())}</div>`);
+}
+function backup(){
+ open('Sauvegardes locales',`<p class="summary">L’export contient les notes et le personnage. Conserve-le dans un emplacement privé.</p>${button('Exporter le JSON','export')}<label class="field">Importer une sauvegarde JSON<input type="file" name="save" accept=".json,application/json"></label>${check('confirm','Remplacer la sauvegarde de cet appareil')}`,async f=>{
+  if(!f.has('confirm')||!f.get('save')?.size)throw Error('Sélectionne un fichier et confirme son import.');
+  store.import(await f.get('save').text());message('Sauvegarde chargée','Profil et ressources restaurés.');
+ });
+}
+function prepare(){
+ const s=state();
+ open('Préparation du grimoire',`<p class="summary">Modifie ta liste après un repos long. Limite : 13 sorts à emplacement.</p><div class="data-grid">${spells.filter(x=>x.level).map(x=>check(x.id,x.name,s.prepared.includes(x.id))).join('')}</div>${check('rested','Je viens de terminer un repos long.')}`,f=>{
+  if(!f.has('rested'))throw Error('Confirme le repos long.');
+  go('prepare',{ids:spells.filter(x=>x.level&&f.has(x.id)).map(x=>x.id)});
+ });
+}
+function target(){
+ open('Cible active',`${savedTargets()}${field('freeTarget','Ou ajouter une cible locale','maxlength="100"')}${field('distance','Distance connue en mètres','type="number" min="0" step="0.5"')}`,f=>{
+  const value=getTarget(f),distance=f.get('distance')===''?null:numeric(f,'distance');
+  if(!value)throw Error('Choisis ou saisis une cible.');
+  if(f.get('freeTarget')||Number.isFinite(distance))store.run('target',{...value,distance});
+  else store.run('select-target',{id:value.id});
+ });
+}
+function gear(id){
+ const x=state().gear.find(item=>item.id===id);
+ open(x?'Modifier l’objet':'Ajouter un objet',`${field('name','Nom',`required maxlength="100" value="${escape(x?.name??'')}"`)}${field('qty','Quantité (0 pour retirer)',`type="number" min="0" max="999" value="${x?.qty??1}" required`)}`,f=>store.run('gear',{id,name:f.get('name'),qty:numeric(f,'qty')}));
+}
+function action(cmd,id){
+ const s=state();
+ switch(cmd){
+ case 'close':dialog.close();break;
+ case 'tab':tab=id;render();break;
+ case 'filter':filter=id;if(id!=='all'&&spellById[active].level!==Number(id))active=spells.find(x=>x.level===Number(id)).id;render();break;
+ case 'spell':active=id;render();break;
+ case 'ability':ability(id);break;
+ case 'add-target':extraForm?.();break;
+ case 'health':health();break;
+ case 'settings':settings();break;
+ case 'connect':connection();break;
+ case 'disconnect':network.disconnect();dialog.close();break;
+ case 'target':target();break;
+ case 'roll':rollDialog();break;
+ case 'initiative':rollDialog('initiative','Initiative',0);break;
+ case 'skill':rollDialog('test',id,identity.skills[id]);break;
+ case 'inspire':store.run('inspiration',{active:!s.inspiration});break;
+ case 'rest':rest();break;
+ case 'recovery':recovery();break;
+ case 'effects':effects();break;
+ case 'drop':go('drop');effects();break;
+ case 'expire':go('effect',{key:id});effects();break;
+ case 'consume':go('effect',{key:id,consume:true});effects();break;
+ case 'gaze-end':go('gaze-end');if(dialog.open)effects();break;
+ case 'clock':open('Temps écoulé',field('seconds','Secondes écoulées','type="number" min="1" max="86400" value="60" required'),f=>go('time',{seconds:numeric(f,'seconds')}));break;
+ case 'conc':{
+  const c=s.checks.find(x=>x.id===id);if(!c)throw Error('Sauvegarde expirée.');
+  open('Concentration · DD '+c.dc,modeForm(),f=>go('concentration',{id,mode:f.get('mode'),manual:numeric(f,'manual')}),'Lancer le JdS');break;
+ }
+ case 'death':open('Sauvegarde contre la mort',modeForm(),f=>go('death',{mode:f.get('mode'),manual:numeric(f,'manual')}),'Lancer le JdS');break;
+ case 'conditions':open('États et épuisement',`<div class="data-grid">${statusList.map(x=>check(x,x,s.statuses.includes(x))).join('')}</div>${field('exhaustion','Épuisement',`type="number" min="0" max="6" value="${s.exhaustion}"`)}`,f=>go('statuses',{values:statusList.filter(x=>f.has(x)),exhaustion:numeric(f,'exhaustion')}));break;
+ case 'basic':go('basic',{id});if(dialog.open)dialog.close();break;
+ case 'more':more();break;
+ case 'opportunity':attackDialog(null,true);break;
+ case 'economy':open('Économie du tour',select('category','Ressource',Object.entries(times),'reaction')+check('available','Disponible',true),f=>go('economy',{key:f.get('category'),available:f.has('available')}));break;
+ case 'move':open('Déplacement',`${field('meters',s.economy.movement+' m restants','type="number" min="0.5" step="0.5" required')}${s.gaze?check('break','La cible du regard sort de portée'):''}`,f=>go('move',{meters:numeric(f,'meters'),breakGaze:f.has('break')}));break;
+ case 'turn':
+  if(view().connected&&view().session?.phase==='fight'){
+   if(!view().turnKey)throw Error('Le MJ n’a pas ouvert ton tour. Le tour local est disponible dans Autres.');
+   if(s.closed)throw Error('Fin de tour déjà signalée. Attends le prochain tour du MJ.');
+   showResult(network.end().result);
+  }else if(!s.closed)go('end-turn');
+  else go('start-turn');
+  break;
+ case 'local-confirm':open('Ouvrir un tour local', '<p>Cette commande réinitialise ton économie localement. À utiliser après confirmation avec la table.</p>',()=>go('start-turn'),'Ouvrir le tour');break;
+ case 'undo':store.undo();if(dialog.open)dialog.close();message('Annulation','Dernière opération locale annulée.');break;
+ case 'prepare':prepare();break;
+ case 'gear':gear(id);break;
+ case 'backup':backup();break;
+ case 'export':{
+  const url=URL.createObjectURL(new Blob([JSON.stringify(s,null,2)],{type:'application/json'})), a=document.createElement('a');
+  a.href=url;a.download='Foof-Houn-sauvegarde.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);break;
+ }
+ }
+}
+document.addEventListener('click',e=>{
+ const target=e.target.closest('[data-cmd]');if(!target||target.disabled)return;
+ try{action(target.dataset.cmd,target.dataset.id);}catch(error){
+  if(dialog.open)dialog.querySelector('[data-error]').textContent=error.message;else message('Action à vérifier',error.message);
+ }
+});
+dialog.addEventListener('change',e=>{
+ const field=e.target;
+ if(field.name==='verdict'||/^save-[0-9]+$/.test(field.name)){
+  const group=(field.closest('.cast-target')??dialog).querySelector('[data-local-save]');
+  if(group)group.hidden=field.value!=='roll';
+ }
+});
+dialog.addEventListener('submit',async e=>{
+ e.preventDefault();const handler=submitForm;if(!handler)return;
+ const f=new FormData(e.target);const submit=e.submitter;submit.disabled=true;
+ try{const result=await handler(f);if(result!==false&&handler===submitForm&&dialog.open)dialog.close();}
+ catch(error){dialog.querySelector('[data-error]').textContent=error.message;}
+ finally{submit.disabled=false;}
+});
+let pendingNotes;
+root.addEventListener('input',e=>{
+ if(e.target.id!=='notes')return;
+ clearTimeout(pendingNotes);const text=e.target.value;
+ pendingNotes=setTimeout(()=>{store.run('notes',{text});document.querySelector('#notes-status')?.replaceChildren('Notes enregistrées sur cet appareil.');},220);
+});
+root.addEventListener('focusout',e=>{if(e.target.id==='notes'){clearTimeout(pendingNotes);const text=e.target.value;queueMicrotask(()=>{if(text!==state().notes)store.run('notes',{text});});}});
+window.addEventListener('storage',e=>{if(e.key===key)message('Autre onglet', 'Une sauvegarde a changé ailleurs. Recharge avant de continuer sur cet onglet.');});
+network=tableClient({store,portrait:new URL('./assets/embleme.webp',location.href).href,storage:sessionStorage,change:render});
+store.subscribe(render);
+render();network.resume();
+if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./service-worker.js').catch(()=>{});
