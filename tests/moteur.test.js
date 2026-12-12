@@ -100,3 +100,26 @@ test('Rechargement et annulation locale conservent une révision monotone',()=>{
  assert.equal(store.getState().revision,2);
  store.run('start-turn',{key:'remote'});assert.equal(store.canUndo(),false);
 });
+
+test('Le résultat d’attaque distingue le raté, les dégâts et les dés du critique',()=>{
+ const miss=transition(initial(),'cast',{id:'trait',verdict:'miss',mode:'manual',manual:8},die);
+ assert.equal(miss.result.verdict,'Raté');
+ assert.deepEqual(miss.result.marks,[{type:'feu',damage:0}]);
+ const crit=transition(initial(),'cast',{id:'trait',verdict:'critical',mode:'manual',manual:20},die);
+ assert.equal(crit.result.verdict,'Critique');
+ assert.deepEqual(crit.result.marks[0],{type:'feu',damage:20,dice:[5,5,5,5],formula:'4d10'});
+});
+
+test('Les commandes d’économie consomment et restaurent sans renouveler le tour',()=>{
+ let s=go(initial(),'economy',{key:'action',available:false});
+ assert.equal(s.economy.action,false);
+ s=go(s,'economy',{key:'action',available:true});
+ assert.equal(s.economy.action,true);
+ s=go(s,'end-turn');
+ assert.throws(()=>go(s,'economy',{key:'action',available:false}),/terminé/);
+ s=go(s,'economy',{key:'reaction',available:false});
+ assert.equal(s.economy.reaction,false);
+ s=go(s,'start-turn');
+ assert.equal(s.economy.reaction,true);
+ assert.equal(s.economy.movement,9);
+});

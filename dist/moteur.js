@@ -63,16 +63,17 @@ function strike(s,p,rng,spell=null,level=0){
  const hit=p.verdict==='hit'||p.verdict==='critical'||(p.verdict!=='miss'&&roll.natural===20);
  const name=spell?.name??'Bâton';
  const subtotal=roll.natural+bonus;
- if(!hit)return logged(s,name,`Attaque ${subtotal} [${roll.dice.join(', ')}] · raté`);
+ const type=spell?.element??'contondant';
+ if(!hit)return {...logged(s,name,`Attaque ${subtotal} [${roll.dice.join(', ')}] · raté`,'',[{type,damage:0}]),verdict:'Raté'};
  const [count,faces]=spell?spec(spell,level,crit):[crit?2:1,p.twoHands?8:6];
  const dice=rolls(count,faces,rng);
  const extra=s.effects.find(e=>e.id==='absorption'&&e.meleeTurn===s.turn&&!e.used&&!spell);
  const add=extra?rolls(extra.dice[0]*(crit?2:1),extra.dice[1],rng):[];
  if(extra)extra.used=true;
  const damage=Math.max(0,total(dice)-(spell?0:1));
- const type=spell?.element??'contondant';
- const marks=[{type,damage,dice}];if(extra)marks.push({type:extra.element,damage:total(add),dice:add});
- return logged(s,name,`Attaque ${subtotal} [${roll.dice.join(', ')}] · ${crit?'critique':'touché'} · ${damage} ${type}${extra?' + '+total(add)+' '+extra.element:''}`,spell?.id??'',marks);
+ const marks=[{type,damage,dice,formula:`${count}d${faces}${spell?'':' − 1'}`}];
+ if(extra)marks.push({type:extra.element,damage:total(add),dice:add,formula:`${add.length}d${extra.dice[1]}`});
+ return {...logged(s,name,`Attaque ${subtotal} [${roll.dice.join(', ')}] · ${crit?'critique':'touché'} · ${damage} ${type}${extra?' + '+total(add)+' '+extra.element:''}`,spell?.id??'',marks),verdict:crit?'Critique':'Touché'};
 }
 function removeGaze(s){
  if(!s.gaze)return;
@@ -98,7 +99,8 @@ function damage(s,p){
  else if(before===0&&amount>0)dieHit(s,amount,p.critical);
  loseConcentrationForState(s);
  if(amount>0&&s.concentration)s.checks.push({id:crypto.randomUUID(),instance:s.concentration.instance,dc:concentrationDC(amount),damage:amount});
- return logged(s,'Dégâts reçus',`${amount} ${type||'dégâts'} · ${buffer} absorbés · ${s.hp}/${s.max} PV${absorbed?' · résistance':''}`);
+ const detail=`${buffer} PV temporaires absorbés · ${s.hp}/${s.max} PV${resist?' · résistance':''}`;
+ return logged(s,'Dégâts reçus',`${amount} ${type||'dégâts'} · ${detail}`,'',[{type,damage:amount,detail}]);
 }
 function cast(s,p,rng){
  const spell=spellById[p.id];require(spell,'Sort inconnu.');
@@ -129,7 +131,8 @@ function cast(s,p,rng){
    const fail=t.result==='fail';
    const base=t.result==='immune'?0:fail?value:spell.half?Math.floor(value/2):0;
    const dealt=Math.floor(base/(t.resist?2:1))*(t.vulnerable?2:1);
-   if(dealt)marks.push({type:spell.element,damage:dealt,target:t.name,dice});
+   const outcome=t.result==='immune'?'Immunité':fail?'JdS échoué':'JdS réussi';
+   if(count)marks.push({type:spell.element,damage:dealt,target:t.name,dice,formula:`${count}d${faces}`,detail:outcome});
    if(fail&&spell.effect){
     const instance=concentration?.instance;
     effect(s,spell.id,t.id,spell.effect,{targetName:t.name,instance,expires:instance?concentration.expires:timeBudget(spell.duration)?s.time+timeBudget(spell.duration):null,
@@ -268,7 +271,9 @@ function apply(s,type,p,rng){
  }
  case 'economy':{
   require(['action','bonus','reaction'].includes(p.key)&&typeof p.available==='boolean','Économie invalide.');
-  s.economy[p.key]=p.available;return logged(s,'Économie ajustée',p.key);
+  if(p.available)s.economy[p.key]=true;
+  else spend(s,p.key);
+  return null;
  }
  case 'death':{
   require(s.hp===0&&s.death.fail<3&&s.death.success<3,'JdS contre la mort indisponible.');

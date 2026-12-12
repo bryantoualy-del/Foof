@@ -11,3 +11,12 @@
 @media(prefers-reduced-motion:reduce){.fx-stage{display:none!important}}
 
 .doclink{color:#dfc4ff;display:inline-block;padding-block:10px}
+
+#companion-result-focus{--crf-line:#765991;--crf-panel:#2b1d3a;--crf-deep:#191225;--crf-accent:#e8c689}
+#companion-result-focus .rpg-damage-icon{width:clamp(22px,3.3vw,34px);height:clamp(22px,3.3vw,34px);flex-basis:auto}
+.turn-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.turn-resource{min-width:0;min-height:44px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:#1a1424;text-align:left;color:#e5d7ed}
+.turn-resource small{display:block;color:#c4b8cb;font-size:11px;margin-top:3px}
+.turn-resource.is-ready{border-color:#5a9e7b}
+.turn-resource.is-ready small{color:#a6e2bb}
+.turn-resource:disabled{opacity:.55;cursor:default}

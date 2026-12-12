@@ -38,13 +38,21 @@ function getTarget(f){
  }
  return allTargets().find(t=>t.id===f.get('target'));
 }
-function resultMarkup(result){
- return `<strong>${escape(result.title)}</strong><p>${escape(result.summary)}</p>${(result.marks??[]).map(m=>`<span class="mark">${icon(m.type)} ${m.damage} ${escape(m.type)}${m.target?' · '+escape(m.target):''}</span>`).join('')}`;
-}
 function showResult(result,banner='Résolution confirmée'){
  if(!result)return;
- const token=++lastNotice;clearTimeout(cleanup);stage?.remove();ribbon.hidden=false;
- const finish=()=>{if(token!==lastNotice)return;ribbon.innerHTML=resultMarkup(result);stage?.remove();cleanup=setTimeout(()=>{if(token===lastNotice)ribbon.hidden=true;},5400);};
+ const token=++lastNotice;clearTimeout(cleanup);stage?.remove();window.CompanionResultFocus?.hide();ribbon.hidden=false;
+ const finish=()=>{
+  if(token!==lastNotice)return;
+  stage?.remove();
+  const damages=(result.marks??[]).map(({damage,...part})=>({...part,amount:damage}));
+  const title=result.verdict?`${result.title} · ${result.verdict}`:result.title;
+  if(damages.length&&window.CompanionResultFocus?.showStructured({title,damages})){
+   ribbon.hidden=true;
+   return;
+  }
+  ribbon.innerHTML=`<strong>${escape(result.title)}</strong><p>${escape(result.summary)}</p>`;
+  cleanup=setTimeout(()=>{if(token===lastNotice)ribbon.hidden=true;},5400);
+ };
  if(!result.fx||state().reduce||matchMedia('(prefers-reduced-motion: reduce)').matches){finish();return;}
  ribbon.innerHTML=`<strong>${escape(result.title)}</strong><p>${escape(banner)}</p>`;
  requestAnimationFrame(()=>requestAnimationFrame(()=>{
@@ -86,13 +94,25 @@ function quick(id){
  const off=disabled(s)||!s.economy[time]||(s.closed&&time!=='reaction');
  return `<button class="action ${id==='regard'||id==='maintien'?'selected':''} ${off?'unavailable':''}" data-cmd="ability" data-id="${id}">${glyph(id,type)}<span><b>${title}</b><small>${subtitle}</small></span></button>`;
 }
+function turnbar(){
+ const s=state(), able=!disabled(s);
+ return `<section class="turn-strip" aria-label="Économie du tour">
+ ${Object.entries(times).map(([id,name])=>{
+  const available=s.economy[id], blocked=!able||(s.closed&&id!=='reaction');
+  const label=available?(blocked?'Indisponible':'Disponible'):'Utilisée · ↻';
+  const action=available?'consommer':'restaurer';
+  return `<button type="button" class="turn-resource ${available&&!blocked?'is-ready':''}" data-cmd="toggle-economy" data-id="${id}" aria-label="${name} : ${label}${available&&blocked?'':', toucher pour '+action}" ${available&&blocked?'disabled':''}>${name}<small>${label}</small></button>`;
+ }).join('')}
+ ${button(`Déplacement<small>${s.economy.movement} m restants</small>`,'move','','turn-resource',!able||s.closed||s.economy.movement<=0||s.statuses.some(x=>['Agrippé','Entravé'].includes(x)))}
+ </section>`;
+}
 function combat(){
  const s=state(), n=view(), t=selected(), warning=s.checks[0], watch=s.gaze;
  const focus=warning?`<div class="panel-head"><h3>Concentration · DD ${warning.dc}</h3>${button('Faire le JdS','conc',warning.id)}</div><p class="detail-text">${warning.damage} dégâts confirmés · Constitution ${mod(1)}</p>`:watch?`<div class="panel-head"><h3>Regard hypnotique</h3>${button('Interrompre','gaze-end')}</div><p class="detail-text">${escape(watch.targetName)} · fin du tour ${watch.endTurn} · maintenir avec une action</p>`:`<div class="panel-head"><h3>${s.effects.length?'Effets en cours':'Regard hypnotique'}</h3>${s.effects.length?button('Suivre','effects'):''}</div><p class="detail-text">${s.effects.length?escape(s.effects.slice(-2).map(e=>e.name).join(' · ')):'SAG DD 16. En cas d’échec, la cible est charmée, neutralisée et sa vitesse tombe à 0. Le maintien utilise une action.'}</p>`;
  return `<div class="layout"><aside class="panel portrait" aria-label="Portrait de Foof Houn"><div class="portrait-copy"><h2>L’Ermite<br>des Arcanes</h2><small>Humain · Loyal Neutre</small></div></aside><div class="center">
  <section class="panel panel-body"><div class="panel-head"><h2>Actions rapides</h2><small>${s.closed?'Tour terminé':n.session?.name?escape(n.session.name):'Tour local'}</small></div>
  <button class="target" data-cmd="target"><span class="caret">◎</span><strong>${escape(t?.name??'Choisir la cible')}</strong><span class="distance">${Number.isFinite(t?.distance)?escape(t.distance)+' m':''}</span><span class="caret">⌄</span></button>
- <div class="economy">${Object.entries(times).map(([k,name])=>`<div>${name}<i>${!disabled(s)&&s.economy[k]&&(!s.closed||k==='reaction')?'● Disponible':'○ Utilisée'}</i></div>`).join('')}<div>Déplacement<i>${s.economy.movement} m restants</i></div></div>
+
  <div class="action-grid">${[s.gaze?'maintien':'regard','tele','trait','piqure','boule','staff'].map(quick).join('')}</div>
  <div class="subactions">${['Esquive','Désengagement','Course','Aide'].map(n=>button(n,'basic',n,'')).join('')}${button('Autres','more','','')}</div></section>
  <section class="panel panel-body focus">${focus}</section></div><div class="side">${slots()}
@@ -126,10 +146,11 @@ function notes(){return `<section class="panel utility"><div class="panel-head">
 function render(){
  const old=document.querySelector('.records')?.scrollTop, textarea=document.querySelector('#notes');
  const draft=textarea?.value;
- const n=view(), s=state(), label=n.turnKey?'Fin de tour →':s.closed?'Nouveau tour →':'Fin de tour →';
- const footer=`<footer class="bottom"><p><small>${escape(store.warning()||n.delivery?.text||n.status||'Autonome')} · Tour ${s.turn}${s.closed?' terminé':''}</small></p>${button('Jets et sauvegardes','roll')}${button('Repos','rest')}${button(label,'turn','','primary')}</footer>`;
+ const n=view(), s=state(), shared=n.connected&&n.session?.phase==='fight';
+ const label=shared?'Fin de tour →':'Nouveau tour →';
+ const footer=`<footer class="bottom"><p><small>${escape(store.warning()||n.delivery?.text||n.status||'Autonome')} · Tour ${s.turn}${s.closed?' terminé':''}</small></p>${button('Jets et sauvegardes','roll')}${button('Repos','rest')}${button(label,'turn','','primary',shared&&(!n.turnKey||s.closed))}</footer>`;
  if(textarea&&document.activeElement===textarea)return;
- root.innerHTML=head()+stats()+({Combat:combat,Grimoire:book,Personnage:person,Inventaire:inventory,Notes:notes}[tab])()+footer;
+ root.innerHTML=head()+stats()+turnbar()+({Combat:combat,Grimoire:book,Personnage:person,Inventaire:inventory,Notes:notes}[tab])()+footer;
  if(draft!==undefined&&tab==='Notes')document.querySelector('#notes').value=draft;
  const records=document.querySelector('.records');if(records&&old!=null)records.scrollTop=old;
 }
@@ -272,7 +293,7 @@ function health(){
 }
 function more(){
  open('Autres actions',`<div class="actions">${['Se cacher','Chercher','Utiliser un objet','Préparer une action','Éteindre les flammes'].map(n=>button(n,'basic',n)).join('')}
- ${button('Déplacement','move')}${button('Ajuster l’économie','economy')}${button('Attaque d’opportunité','opportunity')}${button('Gérer les effets','effects')}${button('Nouveau tour local','local-confirm')}${button('Annuler la dernière opération','undo','', 'quiet',!store.canUndo())}</div>`);
+ ${button('Attaque d’opportunité','opportunity')}${button('Gérer les effets','effects')}${button('Nouveau tour local','local-confirm')}${button('Annuler la dernière opération','undo','', 'quiet',!store.canUndo())}</div>`);
 }
 function backup(){
  open('Sauvegardes locales',`<p class="summary">L’export contient les notes et le personnage. Conserve-le dans un emplacement privé.</p>${button('Exporter le JSON','export')}<label class="field">Importer une sauvegarde JSON<input type="file" name="save" accept=".json,application/json"></label>${check('confirm','Remplacer la sauvegarde de cet appareil')}`,async f=>{
@@ -303,7 +324,7 @@ function action(cmd,id){
  const s=state();
  switch(cmd){
  case 'close':dialog.close();break;
- case 'tab':tab=id;render();break;
+ case 'tab':if(tab!==id){++lastNotice;clearTimeout(cleanup);stage?.remove();ribbon.hidden=true;window.CompanionResultFocus?.hide();}tab=id;render();break;
  case 'filter':filter=id;if(id!=='all'&&spellById[active].level!==Number(id))active=spells.find(x=>x.level===Number(id)).id;render();break;
  case 'spell':active=id;render();break;
  case 'ability':ability(id);break;
@@ -334,15 +355,14 @@ function action(cmd,id){
  case 'basic':go('basic',{id});if(dialog.open)dialog.close();break;
  case 'more':more();break;
  case 'opportunity':attackDialog(null,true);break;
- case 'economy':open('Économie du tour',select('category','Ressource',Object.entries(times),'reaction')+check('available','Disponible',true),f=>go('economy',{key:f.get('category'),available:f.has('available')}));break;
+ case 'toggle-economy':store.run('economy',{key:id,available:!s.economy[id]});break;
  case 'move':open('Déplacement',`${field('meters',s.economy.movement+' m restants','type="number" min="0.5" step="0.5" required')}${s.gaze?check('break','La cible du regard sort de portée'):''}`,f=>go('move',{meters:numeric(f,'meters'),breakGaze:f.has('break')}));break;
  case 'turn':
   if(view().connected&&view().session?.phase==='fight'){
    if(!view().turnKey)throw Error('Le MJ n’a pas ouvert ton tour. Le tour local est disponible dans Autres.');
    if(s.closed)throw Error('Fin de tour déjà signalée. Attends le prochain tour du MJ.');
    showResult(network.end().result);
-  }else if(!s.closed)go('end-turn');
-  else go('start-turn');
+  }else go('start-turn');
   break;
  case 'local-confirm':open('Ouvrir un tour local', '<p>Cette commande réinitialise ton économie localement. À utiliser après confirmation avec la table.</p>',()=>go('start-turn'),'Ouvrir le tour');break;
  case 'undo':store.undo();if(dialog.open)dialog.close();message('Annulation','Dernière opération locale annulée.');break;
