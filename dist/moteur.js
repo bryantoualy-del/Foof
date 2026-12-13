@@ -13,7 +13,7 @@ export function initial(){
  exhaustion:0,inspiration:false,death:{success:0,fail:0},concentration:null,checks:[],effects:[],gaze:null,locks:{regard:[],instinct:[]},
  recoveryUsed:false,recoveryOpen:false,time:0,teleAbility:null,handKnown:null,style:'normal',initiative:null,
  targets:[],targetId:null,prepared:spells.filter(s=>s.level).map(s=>s.id),gear:startingGear.map((name,i)=>({id:String(i),name,qty:name==='Parchemin'?10:1})),
- notes:'',history:[],reduce:false,tableKeys:[],endedKeys:[],initiativeKeys:[]};
+ notes:'',history:[],reduce:false,favorites:[],pendingAttack:null,tableTurns:{},tableKeys:[],endedKeys:[],initiativeKeys:[]};
 }
 export function decode(raw){
  const s=typeof raw==='string'?JSON.parse(raw):raw;
@@ -41,10 +41,15 @@ export function d20(mode='normal',manual,rng=die){
 function rolls(count,faces,rng){return Array.from({length:count},()=>rng(faces));}
 function spec(spell,level,crit=false){const [n,f]=spell.dice??[0,6];return [(n+(spell.plus??0)*Math.max(0,level-spell.level))*(crit?2:1),f];}
 const total=values=>values.reduce((a,b)=>a+b,0);
+export function economyReason(s,time){
+ if(disabled(s))return 'Foof est incapable d’agir.';
+ if(time!=='reaction'&&s.closed)return 'Le tour est terminé.';
+ if(!s.economy[time])return {action:'Action utilisée.',bonus:'Action bonus utilisée.',reaction:'Réaction utilisée.'}[time];
+ return '';
+}
 function spend(s,time){
- require(!disabled(s),'Foof est incapable d’agir.');
- require(time==='reaction'||!s.closed,'Le tour est terminé.');
- require(s.economy[time],{action:'Action utilisée.',bonus:'Action bonus utilisée.',reaction:'Réaction utilisée.'}[time]);
+ const reason=economyReason(s,time);
+ require(!reason,reason);
  s.economy[time]=false;
 }
 function effect(s,id,target,name,extra={}){
@@ -59,12 +64,13 @@ function timeBudget(duration){
 function strike(s,p,rng,spell=null,level=0){
  const mode=adjustMode(s,p.mode??s.style,'attack'), roll=p.rolled??d20(mode,p.manual,rng);
  require(whole(roll.natural,1,20)&&Array.isArray(roll.dice)&&roll.dice.includes(roll.natural),'Jet d’attaque invalide.');
- const bonus=spell?8:2, crit=p.verdict==='critical'||(p.verdict!=='miss'&&roll.natural===20);
- const hit=p.verdict==='hit'||p.verdict==='critical'||(p.verdict!=='miss'&&roll.natural===20);
+ const bonus=spell?identity.attack:2, crit=p.verdict==='critical';
+ const hit=p.verdict!=='miss';
  const name=spell?.name??'Bâton';
  const subtotal=roll.natural+bonus;
  const type=spell?.element??'contondant';
- if(!hit)return {...logged(s,name,`Attaque ${subtotal} [${roll.dice.join(', ')}] · raté`,'',[{type,damage:0}]),verdict:'Raté'};
+ const attack={...roll,bonus,total:subtotal,mode,target:label(p.target?.name),verdict:hit?(crit?'Critique':'Touché'):'Raté'};
+ if(!hit)return {...logged(s,name,`Attaque ${subtotal} [${roll.dice.join(', ')}] · raté`,'',[{type,damage:0}]),verdict:'Raté',attack};
  const [count,faces]=spell?spec(spell,level,crit):[crit?2:1,p.twoHands?8:6];
  const dice=rolls(count,faces,rng);
  const extra=s.effects.find(e=>e.id==='absorption'&&e.meleeTurn===s.turn&&!e.used&&!spell);
@@ -73,7 +79,7 @@ function strike(s,p,rng,spell=null,level=0){
  const damage=Math.max(0,total(dice)-(spell?0:1));
  const marks=[{type,damage,dice,formula:`${count}d${faces}${spell?'':' − 1'}`}];
  if(extra)marks.push({type:extra.element,damage:total(add),dice:add,formula:`${add.length}d${extra.dice[1]}`});
- return {...logged(s,name,`Attaque ${subtotal} [${roll.dice.join(', ')}] · ${crit?'critique':'touché'} · ${damage} ${type}${extra?' + '+total(add)+' '+extra.element:''}`,spell?.id??'',marks),verdict:crit?'Critique':'Touché'};
+ return {...logged(s,name,`Attaque ${subtotal} [${roll.dice.join(', ')}] · ${crit?'critique':'touché'} · ${damage} ${type}${extra?' + '+total(add)+' '+extra.element:''}`,spell?.id??'',marks),verdict:attack.verdict,attack};
 }
 function removeGaze(s){
  if(!s.gaze)return;
@@ -124,15 +130,16 @@ function cast(s,p,rng){
   require(targets.every(t=>['fail','pass','immune','roll'].includes(t.result)),'Renseigne chaque sauvegarde.');
   for(const t of targets.filter(t=>t.result==='roll')){
    require(whole(t.modifier,-20,20),'Modificateur de sauvegarde invalide.');
-   const result=d20(t.advantage??'normal',undefined,rng);t.save=result.natural+t.modifier;t.result=t.save>=identity.dc?'pass':'fail';
+   const result=d20(t.advantage??'normal',undefined,rng);t.save=result.natural+t.modifier;t.roll={...result,bonus:t.modifier,total:t.save,dc:identity.dc};t.result=t.save>=identity.dc?'pass':'fail';
   }
-  const [count,faces]=spec(spell,l), dice=rolls(count,faces,rng), value=total(dice), notes=[], marks=[];
+  const [count,faces]=spec(spell,l), dice=rolls(count,faces,rng), value=total(dice), notes=[], marks=[], outcomes=[];
   for(const t of targets){
    const fail=t.result==='fail';
    const base=t.result==='immune'?0:fail?value:spell.half?Math.floor(value/2):0;
    const dealt=Math.floor(base/(t.resist?2:1))*(t.vulnerable?2:1);
    const outcome=t.result==='immune'?'Immunité':fail?'JdS échoué':'JdS réussi';
-   if(count)marks.push({type:spell.element,damage:dealt,target:t.name,dice,formula:`${count}d${faces}`,detail:outcome});
+   outcomes.push({target:t.name,verdict:outcome,roll:t.roll});
+   if(count)marks.push({type:spell.element,damage:dealt,target:t.name,dice,formula:`${count}d${faces}`,detail:outcome,...(t.roll?{roll:t.roll}:{})});
    if(fail&&spell.effect){
     const instance=concentration?.instance;
     effect(s,spell.id,t.id,spell.effect,{targetName:t.name,instance,expires:instance?concentration.expires:timeBudget(spell.duration)?s.time+timeBudget(spell.duration):null,
@@ -143,18 +150,20 @@ function cast(s,p,rng){
    notes.push(t.name+(t.save===undefined?'':' ('+t.save+' / DD '+identity.dc+')')+' : '+(t.result==='immune'?'immunité':fail?'échec':'réussite')+(count?' · '+dealt+' '+spell.element:''));
   }
   if(concentration&&!concentration.targets.length)clearConcentration(s);
-  return logged(s,spell.name,notes.join(' / '),spell.id,marks);
+  return {...logged(s,spell.name,notes.join(' / '),spell.id,marks),outcomes:count?undefined:outcomes};
  }
  if(spell.kind==='pool'){
   require(targets.every(t=>t.immune||whole(t.hp,0,9999)),'PV de cible invalides.');
   const [n,f]=spec(spell,l), dice=rolls(n,f,rng);let pool=total(dice);
-  const hits=[];
+  const hits=new Set();
   for(const t of targets.filter(t=>!t.immune&&t.hp>0).sort((a,b)=>a.hp-b.hp)){
    require(whole(t.hp,1,9999),'PV de cible invalides.');
    if(t.hp>pool)break;
-   pool-=t.hp;hits.push(t.name);effect(s,spell.id,t.id,'Endormi',{targetName:t.name,expires:s.time+60});
+   pool-=t.hp;hits.add(t.id);effect(s,spell.id,t.id,'Endormi',{targetName:t.name,expires:s.time+60});
   }
-  return logged(s,spell.name,`Réserve ${total(dice)} PV · ${hits.join(', ')||'aucune cible endormie'} · ${pool} PV restants`);
+  return {...logged(s,spell.name,`Réserve ${total(dice)} PV · ${targets.filter(t=>hits.has(t.id)).sort((a,b)=>a.hp-b.hp).map(t=>t.name).join(', ')||'aucune cible endormie'} · ${pool} PV restants`),
+   pool:{amount:total(dice),remaining:pool,dice,formula:`${n}d${f}`},
+   outcomes:targets.map(t=>({target:t.name,verdict:t.immune?'Immunité':hits.has(t.id)?'Endormi':'Éveillé'}))};
  }
  if(spell.kind==='armor'){
   require(p.eligible,'Confirme le consentement et l’absence d’armure.');
@@ -228,7 +237,7 @@ function technique(s,p,rng){
   if(p.verdict==='pass')s.locks.instinct.push(id);
   return logged(s,a.name,p.verdict==='fail'?name+' redirige son attaque vers '+(label(p.note)||'la cible la plus proche')+' · à confirmer au MJ':name+(p.verdict==='immune'?' · immunisé':' · SAG réussie'));
  }
- return logged(s,a.name,name+(p.verdict==='fail'?(p.direction==='away'?' · repoussé de 1,5 m':' · attiré de 1,5 m')+' · à annoncer au MJ':' · FOR réussie'),'tele');
+ return logged(s,a.name,name+(p.verdict==='fail'?(p.direction==='away'?' · repoussé de 1,5 m':' · attiré de 1,5 m')+' · à annoncer au MJ':p.verdict==='immune'?' · immunisé':' · FOR réussie'),p.verdict==='fail'?'tele':'');
 }
 function clock(s,seconds){
  s.time+=seconds;
@@ -238,15 +247,45 @@ function clock(s,seconds){
 function closeTurn(s){
  if(s.closed)return;
  s.closed=true;
+ if(!s.pendingAttack?.reaction)s.pendingAttack=null;
  if(s.gaze?.endTurn<=s.turn)removeGaze(s);
  s.effects=s.effects.filter(e=>!e.endTurn||e.endTurn>s.turn);
 }
 function nextTurn(s){
- closeTurn(s);s.turn++;s.closed=false;s.economy=economy();s.economy.movement=speed/(s.exhaustion>=2?2:1);
+ closeTurn(s);s.pendingAttack=null;s.turn++;s.closed=false;s.economy=economy();s.economy.movement=speed/(s.exhaustion>=2?2:1);
  clock(s,6);s.effects=s.effects.filter(e=>!e.startTurn||e.startTurn>s.turn);
 }
 function apply(s,type,p,rng){
  switch(type){
+ case 'prepare-attack':{
+  require(!s.pendingAttack,'Reprends ou annule le jet en attente.');
+  require(p.id==='trait'||p.id==='staff','Attaque inconnue.');
+  const reaction=p.id==='staff'&&!!p.reaction;
+  const reason=economyReason(s,reaction?'reaction':'action');
+  require(!reason,reason);
+  require(label(p.target?.name),'Choisis une cible.');
+  const mode=adjustMode(s,p.mode??s.style,'attack');
+  s.pendingAttack={id:p.id,operation:crypto.randomUUID(),target:{id:label(p.target.id),name:label(p.target.name)},
+   mode,rolled:d20(mode,p.manual,rng),twoHands:!!p.twoHands,reaction};
+  return null;
+ }
+ case 'cancel-attack':
+  require(s.pendingAttack?.operation===p.operation,'Jet en attente introuvable.');
+  s.pendingAttack=null;return null;
+ case 'resolve-attack':{
+  const pending=s.pendingAttack;
+  require(pending?.operation===p.operation,'Ce jet a déjà été résolu ou annulé.');
+  require(['hit','miss','critical'].includes(p.verdict),'Indique la décision de touche.');
+  s.pendingAttack=null;
+  const payload={...pending,verdict:p.verdict};
+  if(pending.id==='trait')return cast(s,payload,rng);
+  spend(s,pending.reaction?'reaction':'action');
+  return strike(s,payload,rng);
+ }
+ case 'favorite':
+  require(spellById[p.id],'Sort inconnu.');
+  s.favorites=s.favorites.includes(p.id)?s.favorites.filter(id=>id!==p.id):[...s.favorites,p.id];
+  return null;
  case 'cast':return cast(s,p,rng);
  case 'technique':return technique(s,p,rng);
  case 'weapon':require(['hit','miss','critical'].includes(p.verdict),'Indique la décision de touche.');spend(s,p.reaction?'reaction':'action');return strike(s,p,rng);
@@ -296,7 +335,14 @@ function apply(s,type,p,rng){
   return logged(s,'Effet terminé',e.name);
  }
  case 'start-turn':{
-  if(p.key){if(s.tableKeys.includes(p.key))return null;s.tableKeys=[...s.tableKeys,p.key].slice(-250);s.recoveryOpen=false;}
+  if(p.key){
+   if(p.scope&&Number.isSafeInteger(p.turnStartRevision)){
+    if((s.tableTurns[p.scope]??-1)>=p.turnStartRevision)return null;
+    s.tableTurns[p.scope]=p.turnStartRevision;
+   }
+   if(s.tableKeys.includes(p.key))return null;
+   s.tableKeys=[...s.tableKeys,p.key].slice(-250);s.recoveryOpen=false;
+  }
   nextTurn(s);return logged(s,'Nouveau tour','Tour '+s.turn);
  }
  case 'end-turn':if(s.closed||p.key&&s.endedKeys.includes(p.key))return null;closeTurn(s);if(p.key)s.endedKeys=[...s.endedKeys,p.key].slice(-250);return logged(s,'Fin de tour','Tour '+s.turn);
@@ -347,7 +393,7 @@ export function openStore(storage){
   getState:()=>state, warning:()=>warning,
   subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
   run(type,p){const out=transition(state,type,p);if(!out.replay){previous=state;write(out.state);}return out;},
-  canUndo:()=>Boolean(previous&&JSON.stringify(state.tableKeys)===JSON.stringify(previous.tableKeys)&&JSON.stringify(state.endedKeys)===JSON.stringify(previous.endedKeys)&&JSON.stringify(state.initiativeKeys)===JSON.stringify(previous.initiativeKeys)),
+  canUndo:()=>Boolean(previous&&state.pendingAttack?.operation===previous.pendingAttack?.operation&&JSON.stringify(state.tableKeys)===JSON.stringify(previous.tableKeys)&&JSON.stringify(state.endedKeys)===JSON.stringify(previous.endedKeys)&&JSON.stringify(state.initiativeKeys)===JSON.stringify(previous.initiativeKeys)),
   undo(){require(this.canUndo(),'Cette opération ne peut plus être annulée.');const next={...previous,revision:state.revision+1};previous=null;write(next);},
   import(raw){const next=decode(raw);previous=null;write({...next,revision:Math.max(state.revision,next.revision)+1});}
  };

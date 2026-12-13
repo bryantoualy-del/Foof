@@ -38,7 +38,7 @@
     close=doc.createElement('button');close.type='button';close.textContent='×';close.setAttribute('aria-label','Fermer ce résultat');close.onclick=hide;head.appendChild(close);
     heading=doc.createElement('strong');heading.className='crf-title';
     body=doc.createElement('div');body.className='crf-figures';
-    const notice=doc.createElement('small');notice.className='crf-note';notice.textContent='Valeur annoncée · résolution et application inchangées';
+    const notice=doc.createElement('small');notice.className='crf-note';notice.textContent='Résultat à annoncer à la table';
     card.append(head,heading,body,notice);doc.body.appendChild(card);
   }
   function hide(){if(card)card.hidden=true;root.clearTimeout(clock);doc.body.classList?.remove?.('cc-result-fx-pending');}
@@ -90,4 +90,106 @@
     if(parent)return;
     if(isSocial(sourceTitle(),source)){hide();return;}
     // Configuration toggles (notably Great Weapon Master / Cogneur lourd)
-    // must never be interpreted as a resolved attack
+    // must never be interpreted as a resolved attack merely because their
+    // description contains numeric damage modifiers.
+    const title=sourceTitle();
+    const configuration=/(?:cogneur lourd|great weapon master|attaque t[eé]m[eé]raire|rage\s*(?:activ[eé]e|fr[eé]n[eé]tique)|cible\s+[àa]\s+0\s*PV|posture|mode d.attaque)/i.test(title+' '+raw);
+    const resolved=/(?:\bd20\b|\bjet\s*[:=]|touch[eé](?!r)|rat[eé](?!e)|critique|d[eé]g[aâ]ts?\s*(?:inflig[eé]s?|obtenus?)\s*[:=])/i.test(raw);
+    if(configuration&&!resolved)return;
+    const value=read(raw);
+    if(value.hasValue)show(sourceTitle(),value,raw);
+  }
+  function attach(){
+    source=activeSource();
+    if(!source)return false;
+    lastSignature=source.textContent.trim();
+    const parent=source.parentElement||source;
+    new MutationObserver(onChange).observe(parent,{childList:true,characterData:true,subtree:true});
+    return true;
+  }
+  if(doc.readyState==='loading')doc.addEventListener('DOMContentLoaded',attach,{once:true});else attach();
+
+  const renderedActionIds=new Set();
+  function detailLine(host,description) {
+    if(!description)return;
+    const line=doc.createElement('small');
+    line.className='crf-dice-detail';
+    line.textContent=String(description);
+    host.appendChild(line);
+  }
+  // Consumes numbers and individual dice from the already executed action.
+  // Never rolls a die, infers missing dice, logs an action, or mutates combat.
+  function showStructured(action) {
+    if(!action||typeof action!=='object')return false;
+    if(action.domain==='social'||isSocial(action.title)){hide();return false;}
+    const id=action.eventId==null?'':String(action.eventId);
+    if(id&&renderedActionIds.has(id))return false;
+    if(!Array.isArray(action.damages)&&!Array.isArray(action.heals)&&!action.attack&&!Array.isArray(action.protections)&&!action.pool&&!Array.isArray(action.outcomes))return false;
+    create();
+    body.replaceChildren();
+    heading.textContent=safe(action.title)||'Résultat de combat';
+    const roll=action.attack;
+    if(roll&&Number.isFinite(roll.total)) {
+      const entry=figure(roll.target?'ATTAQUE · '+roll.target:'JET D’ATTAQUE',roll.total,'roll','attack');
+      const natural=Array.isArray(roll.dice)?roll.dice.filter(Number.isFinite):[];
+      detailLine(entry,[
+        natural.length?'d20 : ['+natural.join(', ')+']':'',
+        Number.isFinite(roll.bonus)?'Bonus : '+(roll.bonus>=0?'+':'')+roll.bonus:'',
+        Number.isFinite(roll.extra)&&roll.extra!==0?'Autres bonus : '+(roll.extra>=0?'+':'')+roll.extra:'',
+        roll.mode==='adv'?'Avantage':roll.mode==='dis'?'Désavantage':'',
+        roll.verdict||(roll.critical?'Critique':'')
+      ].filter(Boolean).join(' · '));
+      body.appendChild(entry);
+    }
+    for(const part of action.damages||[]) {
+      if(!Number.isFinite(part.amount)||part.amount<0)continue;
+      const type=root.RPGVisualTypes?.damage(part.type)?.id||normalizeType(part.type);
+      const label=type?damageLabels[type]:'DÉGÂTS';
+      const entry=figure(part.target?part.target+' · '+label:label,part.amount,'damage',type);
+      detailLine(entry,part.detail);
+      if(part.roll)detailLine(entry,'JdS '+part.roll.total+' / DD '+part.roll.dc+' · d20 ['+part.roll.dice.join(', ')+'] · bonus '+part.roll.bonus);
+      const rolls=Array.isArray(part.dice)?part.dice.filter(Number.isFinite):[];
+      detailLine(entry,[
+        part.formula?String(part.formula):'',
+        rolls.length?'['+rolls.join(', ')+']':'',
+        Number.isFinite(part.bonus)?'Bonus '+(part.bonus>=0?'+':'')+part.bonus:''
+      ].filter(Boolean).join(' · '));
+      body.appendChild(entry);
+    }
+    if(action.pool){
+      const pool=action.pool;
+      const entry=figure('RÉSERVE DE PV',pool.amount,'roll');
+      detailLine(entry,pool.formula+' · ['+pool.dice.join(', ')+'] · '+pool.remaining+' PV restants');
+      body.appendChild(entry);
+    }
+    for(const outcome of action.outcomes||[]){
+      const entry=doc.createElement('div');
+      entry.className='crf-figure';
+      const target=doc.createElement('span');
+      target.textContent=outcome.target;
+      entry.appendChild(target);
+      detailLine(entry,outcome.verdict);
+      if(outcome.roll)detailLine(entry,'JdS '+outcome.roll.total+' / DD '+outcome.roll.dc);
+      body.appendChild(entry);
+    }
+    for(const heal of action.heals||[]){
+      if(!Number.isFinite(heal.amount)||heal.amount<0)continue;
+      const temp=heal.kind==='temporary',type=temp?'temporary':heal.kind==='regeneration'?'regeneration':heal.kind==='blocked'?'blocked':'healing';
+      const entry=figure(temp?'PV TEMPORAIRES':type==='regeneration'?'RÉGÉNÉRATION':type==='blocked'?'SOINS BLOQUÉS':'SOINS',heal.amount,temp?'temp':'heal',type);
+      detailLine(entry,[heal.formula||'',Array.isArray(heal.dice)&&heal.dice.length?'['+heal.dice.join(', ')+']':'',Number.isFinite(heal.bonus)?'Bonus '+(heal.bonus>=0?'+':'')+heal.bonus:''].filter(Boolean).join(' · '));
+      body.appendChild(entry);
+    }
+    for(const effect of action.protections||[]){
+      if(!Number.isFinite(effect.amount))continue;
+      body.appendChild(figure(safe(effect.label)||'PROTECTION',effect.amount,'temp','temporary'));
+    }
+    if(!body.children.length)return false;
+    if(id) { renderedActionIds.add(id);if(renderedActionIds.size>300)renderedActionIds.delete(renderedActionIds.values().next().value); }
+    // The ribbon observer runs in a later microtask. Mark this action's ribbon text
+    // as already presented so it cannot replace the structured result.
+    if(source)lastSignature=String(source.textContent||'').trim();
+    revealResult();root.clearTimeout(clock);clock=0;
+    return true;
+  }
+  root.CompanionResultFocus={show:(title,description)=>{if(!isSocial(title))show(title,read(description),description);},read,hide,semanticColors,normalizeType,showStructured};
+})(typeof window!=='undefined'?window:globalThis);

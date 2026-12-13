@@ -1,20 +1,23 @@
 import {identity, spellById, spells, slotMax, techniques, elements, statusList} from './catalogue.js';
-import {openStore, armor, mod, attackRoll, disabled, key} from './moteur.js';
+import {openStore, armor, mod, economyReason, disabled, key} from './moteur.js';
 import {tableClient} from './connect.js';
 
 const root=document.querySelector('#mock'), dialog=document.querySelector('#dialogue'), ribbon=document.querySelector('#resolution');
 const store=openStore(localStorage);
-let network, tab='Combat', active='fouet', filter='all', lastNotice=0, cleanup=0, stage, submitForm, extraForm;
+let submitting=false;
+let network, tab='Combat', active='fouet', filter='all', query='', lastNotice=0, cleanup=0, stage, submitForm, extraForm;
 const state=()=>store.getState(), view=()=>network?.view()??{targets:[]};
-const tabs=['Combat','Grimoire','Personnage','Inventaire','Notes'];
+const tabs=['Combat','Grimoire','Groupe','Personnage','Inventaire','Notes'];
 const damageTypes=['acide','contondant','force','feu','foudre','froid','nécrotique','perforant','poison','psychique','radiant','tonnerre','tranchant'];
-const loadedIcons=['acide','contondant','feu','foudre','froid','psychique','tonnerre'];
-const glyphs={regard:'◉',tele:'✥',maintien:'◉',bouclier:'⛨',contre:'ϟ',instinct:'◈',absorption:'◇',sommeil:'☽',suggestion:'◉',banni:'◇',armure:'⛨',main:'✥',immo:'✥',presti:'✧',charme:'◉',monstre:'◉',amis:'◉'};
+const glyphs={fouet:'⌁',piqure:'✴',boule:'✹',trait:'➶',regard:'◉',tele:'✥',maintien:'◉',bouclier:'⛨',contre:'ϟ',instinct:'◈',absorption:'◇',sommeil:'☽',suggestion:'◉',banni:'◇',armure:'⛨',main:'✥',immo:'✥',presti:'✧',charme:'◉',monstre:'◉',amis:'◉'};
 const times={action:'Action',bonus:'Action bonus',reaction:'Réaction'};
 const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const button=(text,cmd,id='',style='quiet',off=false)=>`<button type="button" class="${style}" data-cmd="${cmd}" data-id="${escape(id)}"${off?' disabled':''}>${text}</button>`;
-const icon=type=>loadedIcons.includes(type)?`<img alt="" src="./assets/degats_${type}_64.png">`:'';
-const glyph=(id,type)=>`<span class="glyph ${type==='feu'||type==='contondant'?'amber':''}" aria-hidden="true">${icon(type)||glyphs[id]||'◇'}</span>`;
+const icon=type=>{
+ const entry=window.RPGVisualTypes.damage(type);
+ return entry?`<img alt="" src="./assets/${entry.filename_64}">`:'';
+};
+const glyph=(id,type)=>`<span class="glyph ${type==='feu'||type==='contondant'?'amber':''}" aria-hidden="true">${glyphs[id]||icon(type)||'◇'}</span>`;
 const field=(name,title,options='')=>`<label class="field">${title}<input name="${name}" ${options}></label>`;
 const check=(name,title,selected=false)=>`<label class="check"><input type="checkbox" name="${name}" ${selected?'checked':''}>${title}</label>`;
 const select=(name,title,options,value)=>`<label class="field">${title}<select name="${name}">${options.map(([id,n])=>`<option value="${escape(id)}"${String(value)===String(id)?' selected':''}>${escape(n)}</option>`).join('')}</select></label>`;
@@ -40,13 +43,15 @@ function getTarget(f){
 }
 function showResult(result,banner='Résolution confirmée'){
  if(!result)return;
- const token=++lastNotice;clearTimeout(cleanup);stage?.remove();window.CompanionResultFocus?.hide();ribbon.hidden=false;
+ const token=++lastNotice;clearTimeout(cleanup);stage?.remove();window.CompanionResultFocus.hide();ribbon.hidden=false;
  const finish=()=>{
   if(token!==lastNotice)return;
   stage?.remove();
   const damages=(result.marks??[]).map(({damage,...part})=>({...part,amount:damage}));
   const title=result.verdict?`${result.title} · ${result.verdict}`:result.title;
-  if(damages.length&&window.CompanionResultFocus?.showStructured({title,damages})){
+  if((damages.length||result.attack||result.outcomes||result.pool)&&window.CompanionResultFocus.showStructured({
+   title,damages,attack:result.attack,outcomes:result.outcomes,pool:result.pool
+  })){
    ribbon.hidden=true;
    return;
   }
@@ -85,14 +90,26 @@ function stats(){
  <div class="stat"><small>États actifs</small><button data-cmd="conditions"><strong class="word">${s.statuses.length||s.exhaustion?`${s.statuses.length} état${s.statuses.length!==1?'s':''}${s.exhaustion?' · Fatigue '+s.exhaustion:''}`:'Aucun'}</strong></button></div></section>`;
 }
 function slots(){
- return `<section class="panel panel-body"><div class="panel-head"><h2>Emplacements</h2><small>Disponibles</small></div>${slotMax.slice(1).map((max,i)=>`<div class="slot"><small style="text-align:left">Niv. ${i+1}</small><div class="pips" aria-hidden="true">${Array.from({length:max},(_,j)=>`<i class="pip ${j>=state().slots[i+1]?'used':''}"></i>`).join('')}</div><small>${state().slots[i+1]}/${max}</small></div>`).join('')}</section>`;
+ return `<section class="panel panel-body combat-slots"><div class="panel-head"><h2>Emplacements</h2></div><div class="slot-grid">${slotMax.slice(1).map((max,i)=>`<div class="slot"><small style="text-align:left">Niv. ${i+1}</small><div class="pips" aria-hidden="true">${Array.from({length:max},(_,j)=>`<i class="pip ${j>=state().slots[i+1]?'used':''}"></i>`).join('')}</div><small>${state().slots[i+1]}/${max}</small></div>`).join('')}</div></section>`;
 }
-const combatActions={regard:['Regard hypnotique','SAG DD 16 · 1,5 m'],maintien:['Maintenir le regard','Action · prolonger'],tele:['Télékinésiste','FOR · Attraction ou répulsion'],trait:['Trait de feu','+8 · 2d10 feu'],piqure:['Piqûre mentale','INT DD 16 · 2d6 psychique'],boule:['Boule de feu','DEX DD 16 · 8d6 feu'],staff:['Bâton','+2 · 1d6 − 1 contondant'],bouclier:['Bouclier','+5 CA · Jusqu’au prochain tour'],contre:['Contresort','Interrompre une incantation'],instinct:['Charme instinctif','SAG DD 16 · Avant la touche'],absorption:['Absorption des éléments','Résistance · Sur dégâts élémentaires']};
+const combatActions={fouet:['Fouet mental de Tasha','INT DD 16 · 3d6 psychique'],regard:['Regard hypnotique','SAG DD 16 · 1,5 m'],maintien:['Maintenir le regard','Action · prolonger'],tele:['Télékinésiste','FOR · Attraction ou répulsion'],trait:['Trait de feu','+8 · 2d10 feu'],piqure:['Piqûre mentale','INT DD 16 · 2d6 psychique'],boule:['Boule de feu','DEX DD 16 · 8d6 feu'],staff:['Bâton','+2 · 1d6 − 1 contondant'],bouclier:['Bouclier','+5 CA · Jusqu’au prochain tour'],contre:['Contresort','Interrompre une incantation'],instinct:['Charme instinctif','SAG DD 16 · Avant la touche'],absorption:['Absorption des éléments','Résistance · Sur dégâts élémentaires']};
+function cost(id){
+ const spell=spellById[id];
+ const time=techniques[id]?.time??spell?.time??'action';
+ return times[time]+(spell?.level?' · Empl. '+spell.level+'+':'');
+}
+function abilityReason(id){
+ const s=state(), spell=spellById[id], time=techniques[id]?.time??spell?.time??'action';
+ if(id==='maintien'&&s.gaze?.endTurn!==s.turn)return 'Maintien au prochain tour.';
+ if(id==='tele'&&!s.teleAbility)return 'Caractéristique à régler.';
+ return economyReason(s,time)||(spell?.level&&!s.prepared.includes(id)?'Sort non préparé.':
+  spell?.level&&!s.slots.slice(spell.level).some(Boolean)?'Aucun emplacement utilisable.':'');
+}
 function quick(id){
  const [title,subtitle]=combatActions[id], type=id==='staff'?'contondant':spellById[id]?.element;
- const time=techniques[id]?.time??spellById[id]?.time??'action', s=state();
- const off=disabled(s)||!s.economy[time]||(s.closed&&time!=='reaction');
- return `<button class="action ${id==='regard'||id==='maintien'?'selected':''} ${off?'unavailable':''}" data-cmd="ability" data-id="${id}">${glyph(id,type)}<span><b>${title}</b><small>${subtitle}</small></span></button>`;
+ const reason=abilityReason(id);
+ return `<button class="action ${id==='regard'||id==='maintien'?'selected':''} ${reason?'unavailable':''}" data-cmd="ability" data-id="${id}">
+ ${glyph(id,type)}<span><b>${title}</b><small>${subtitle}</small><small class="action-cost">${cost(id)}${reason?' · '+reason:''}</small></span></button>`;
 }
 function turnbar(){
  const s=state(), able=!disabled(s);
@@ -107,15 +124,23 @@ function turnbar(){
  </section>`;
 }
 function combat(){
- const s=state(), n=view(), t=selected(), warning=s.checks[0], watch=s.gaze;
- const focus=warning?`<div class="panel-head"><h3>Concentration · DD ${warning.dc}</h3>${button('Faire le JdS','conc',warning.id)}</div><p class="detail-text">${warning.damage} dégâts confirmés · Constitution ${mod(1)}</p>`:watch?`<div class="panel-head"><h3>Regard hypnotique</h3>${button('Interrompre','gaze-end')}</div><p class="detail-text">${escape(watch.targetName)} · fin du tour ${watch.endTurn} · maintenir avec une action</p>`:`<div class="panel-head"><h3>${s.effects.length?'Effets en cours':'Regard hypnotique'}</h3>${s.effects.length?button('Suivre','effects'):''}</div><p class="detail-text">${s.effects.length?escape(s.effects.slice(-2).map(e=>e.name).join(' · ')):'SAG DD 16. En cas d’échec, la cible est charmée, neutralisée et sa vitesse tombe à 0. Le maintien utilise une action.'}</p>`;
+ const s=state(), n=view(), t=selected(), watch=s.gaze;
+ const focus=[
+  ...s.checks.map(c=>`<div class="tracked"><div><strong>Concentration · DD ${c.dc}</strong><small>${c.damage} dégâts confirmés · Constitution +1</small></div>${button('Faire le JdS','conc',c.id)}</div>`),
+  ...(watch?[`<div class="tracked"><div><strong>Regard hypnotique · ${escape(watch.targetName)}</strong><small>1,5 m · fin du tour ${watch.endTurn} · maintien par une action</small></div>
+  ${button('Maintenir','ability','maintien','quiet',!!abilityReason('maintien'))}${button('Interrompre','gaze-end')}</div>`]:[]),
+  ...s.effects.filter(e=>['piqure','fouet'].includes(e.id)).map(e=>`<div class="tracked"><div><strong>${e.id==='piqure'?'Piqûre mentale':'Fouet mental'} · ${escape(e.targetName)}</strong><small>${escape(e.name)}</small></div>
+  ${e.id==='piqure'?button('Jet −1d4','consume',e.key):button('Tour de la cible terminé','expire',e.key)}</div>`)
+ ].join('');
  return `<div class="layout"><aside class="panel portrait" aria-label="Portrait de Foof Houn"><div class="portrait-copy"><h2>L’Ermite<br>des Arcanes</h2><small>Humain · Loyal Neutre</small></div></aside><div class="center">
- <section class="panel panel-body"><div class="panel-head"><h2>Actions rapides</h2><small>${s.closed?'Tour terminé':n.session?.name?escape(n.session.name):'Tour local'}</small></div>
+ <section class="panel panel-body"><div class="panel-head"><h2>Actions rapides</h2><small>${s.closed?'Tour terminé':n.turnKey?'Tour ouvert par le MJ':n.session?.name?escape(n.session.name):'Tour local'}</small></div>
  <button class="target" data-cmd="target"><span class="caret">◎</span><strong>${escape(t?.name??'Choisir la cible')}</strong><span class="distance">${Number.isFinite(t?.distance)?escape(t.distance)+' m':''}</span><span class="caret">⌄</span></button>
 
- <div class="action-grid">${[s.gaze?'maintien':'regard','tele','trait','piqure','boule','staff'].map(quick).join('')}</div>
+ ${s.pendingAttack?button('Reprendre le jet · '+escape(s.pendingAttack.target.name),'resume-attack','','pending-attack'):''}
+ <div class="action-grid">${[s.gaze?'maintien':'regard','trait','piqure','fouet','boule','staff'].map(quick).join('')}</div>
+ <div class="bonus-row">${quick('tele')}</div>
  <div class="subactions">${['Esquive','Désengagement','Course','Aide'].map(n=>button(n,'basic',n,'')).join('')}${button('Autres','more','','')}</div></section>
- <section class="panel panel-body focus">${focus}</section></div><div class="side">${slots()}
+ <section class="panel panel-body focus"><div class="panel-head"><h3>Effets suivis</h3>${button('Gérer les effets','effects')}</div>${focus||'<p class="detail-text">Aucun effet à résoudre.</p>'}</section></div><div class="side">${slots()}
  <section class="panel panel-body"><div class="panel-head"><h2>Réactions</h2></div><div class="reaction-list">${['bouclier','contre','instinct','absorption'].map(quick).join('')}</div></section></div></div>`;
 }
 function spellSummary(s){
@@ -123,17 +148,50 @@ function spellSummary(s){
  const dice=s.dice?` · ${s.dice[0]}d${s.dice[1]}${s.element?' '+s.element:''}`:'';
  return hit+dice;
 }
+const filters=[['all','Tous'],['star','Favoris'],['control','Contrôle'],['damage','Dégâts'],['reaction','Réactions'],['focus','Concentration'],...slotMax.map((_,i)=>[String(i),i?'Niv. '+i:'Mineurs'])];
+const normalize=value=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 function book(){
- const s=state(), chosen=spellById[active], visible=spells.filter(x=>filter==='all'||x.level===Number(filter));
+ const s=state();
+ const matches={
+  all:()=>true,star:x=>s.favorites.includes(x.id),control:x=>!!x.effect||x.kind==='pool',
+  damage:x=>!!x.element,reaction:x=>x.time==='reaction',focus:x=>x.concentration
+ };
+ const visible=spells.filter(x=>(matches[filter]?.(x)??x.level===Number(filter))&&
+  normalize([x.name,x.school,x.notes].join(' ')).includes(normalize(query.trim())));
+ const chosen=visible.find(x=>x.id===active)??visible[0];
  return `<div class="book"><section class="panel book-list"><div class="panel-head"><h2>Grimoire</h2>${button(s.prepared.length+' / 13 préparés','prepare','','quiet')}</div>
- <div class="filters">${['Tous','Mineurs','Niv. 1','Niv. 2','Niv. 3','Niv. 4'].map((n,i)=>`<button class="${filter===(i?String(i-1):'all')?'on':''}" data-cmd="filter" data-id="${i?i-1:'all'}">${n}</button>`).join('')}</div>
- <div class="records">${visible.map(x=>`<button data-cmd="spell" data-id="${x.id}" class="record ${x.id===active?'on':''}">${glyph(x.id,x.element)}<span><b>${x.name}</b><small>${times[x.time]} · ${x.concentration?'Concentration':spellSummary(x)}</small></span><small>${x.level?'Niv. '+x.level:'Mineur'}</small></button>`).join('')}</div></section>
+ ${field('spell-query','Rechercher un sort',`type="search" value="${escape(query)}" autocomplete="off"`)}
+ <div class="filters">${filters.map(([id,n])=>`<button class="${filter===id?'on':''}" aria-pressed="${filter===id}" data-cmd="filter" data-id="${id}">${n}</button>`).join('')}</div>
+ <div class="records">${visible.map(x=>`<div class="spell-record">
+  <button data-cmd="spell" data-id="${x.id}" class="record ${x.id===chosen?.id?'on':''}">${glyph(x.id,x.element)}<span><b>${x.name}</b><small>${times[x.time]} · ${x.concentration?'Concentration':spellSummary(x)}</small></span><small>${x.level?'Niv. '+x.level:'Mineur'}</small></button>
+  <button class="quiet favorite" data-cmd="favorite" data-id="${x.id}" aria-pressed="${s.favorites.includes(x.id)}" aria-label="Favori · ${x.name}">${s.favorites.includes(x.id)?'★':'☆'}</button>
+ </div>`).join('')||'<p class="detail-text">Aucun sort trouvé.</p>'}</div></section>
+ ${!chosen?'<article class="paper"><h2>Aucun sort sélectionné</h2></article>':`
  <article class="paper"><div class="spellhead"><div><small>${chosen.level?'NIVEAU '+chosen.level:'SORT MINEUR'} · ${chosen.school.toUpperCase()}</small><h2>${chosen.name}</h2></div>${glyph(chosen.id,chosen.element)}</div>
  <div class="spellfacts">${[['Incantation',times[chosen.time]],['Portée',chosen.range],['Composantes',chosen.components],['Durée',(chosen.concentration?'Concentration · ':'')+chosen.duration],['Cibles',chosen.targets],['Résolution',spellSummary(chosen)]].map(([n,v])=>`<div><small>${n}</small>${v}</div>`).join('')}</div><hr>
  <h3>${chosen.ability?'Sauvegarde '+({INT:'d’intelligence',SAG:'de sagesse',CHA:'de charisme',DEX:'de dextérité'}[chosen.ability])+' · DD 16':'Effet'}</h3><p>${chosen.notes}</p>
  ${chosen.plus||chosen.extraTarget?'<hr><h3>À un niveau supérieur</h3><p>'+(chosen.extraTarget?'Une cible supplémentaire par niveau au-delà du niveau du sort.':`+${chosen.plus}d${chosen.dice[1]} par niveau d’emplacement supérieur.`)+'</p>':''}
- <div class="cast-row"><div><small>Emplacements utilisables</small>${chosen.level?(s.prepared.includes(chosen.id)?s.slots.slice(chosen.level).reduce((a,b)=>a+b,0):'Sort non préparé'):'À volonté'}</div>${button('Lancer le sort','ability',chosen.id,'primary')}</div></article></div>`;
+ <div class="cast-row"><div><small>${cost(chosen.id)}</small>${abilityReason(chosen.id)||
+ (chosen.level?'Disponibles · '+s.slots.slice(1).map((count,i)=>'N'+(i+1)+' '+count).join(' · '):'À volonté')}</div>${button('Lancer le sort','ability',chosen.id,'primary',!!abilityReason(chosen.id))}</div></article>`}</div>`;
 }
+function group(){
+ const rows=view().group??[];
+ return `<section class="panel utility"><div class="panel-head"><h2>Groupe</h2>${button('RPG Connect','connect')}</div>
+ ${rows.length?`<div class="group-grid">${rows.map(actor=>{
+  const hp=actor.health;
+  const conditions=(Array.isArray(actor.conditions)?actor.conditions:[]).map(c=>{
+   const name=typeof c==='string'?c:c?.name;
+   const icon=window.RPGVisualTypes.condition(name);
+   return name?`<span>${icon?`<img src="./assets/icons/conditions/${icon.file}.png" alt="">`:''}${escape(icon?.label??name)}</span>`:'';
+  }).join('');
+  return `<article class="box group-actor"><h3>${escape(actor.name)}</h3>
+   <p>${hp?`${escape(hp.current)} / ${escape(hp.max)} PV · ${escape(hp.temp??0)} temporaires`:'PV indisponibles'}
+   ${Number.isFinite(actor.ac)?' · CA '+actor.ac:''}</p>
+   ${actor.concentration?'<p>Concentration'+(typeof actor.concentration==='string'?' · '+escape(actor.concentration):'')+'</p>':''}
+   ${actor.activeTurn?'<p>Tour actif</p>':''}<div class="group-conditions">${conditions||'Aucun état partagé'}</div></article>`;
+ }).join('')}</div>`:'<p class="detail-text">En attente du groupe partagé par le MJ.</p>'}</section>`;
+}
+
 function person(){
  const s=state();
  return `<section class="panel utility"><div class="panel-head"><h2>Personnage</h2>${button('Réglages','settings')}</div><div class="info-grid">
@@ -147,24 +205,45 @@ function render(){
  const old=document.querySelector('.records')?.scrollTop, textarea=document.querySelector('#notes');
  const draft=textarea?.value;
  const n=view(), s=state(), shared=n.connected&&n.session?.phase==='fight';
- const label=shared?'Fin de tour →':'Nouveau tour →';
+ const label=shared?'Signaler la fin du tour':'Nouveau tour local';
  const footer=`<footer class="bottom"><p><small>${escape(store.warning()||n.delivery?.text||n.status||'Autonome')} · Tour ${s.turn}${s.closed?' terminé':''}</small></p>${button('Jets et sauvegardes','roll')}${button('Repos','rest')}${button(label,'turn','','primary',shared&&(!n.turnKey||s.closed))}</footer>`;
  if(textarea&&document.activeElement===textarea)return;
- root.innerHTML=head()+stats()+turnbar()+({Combat:combat,Grimoire:book,Personnage:person,Inventaire:inventory,Notes:notes}[tab])()+footer;
+ root.innerHTML=head()+stats()+turnbar()+({Combat:combat,Grimoire:book,Personnage:person,Inventaire:inventory,Groupe:group,Notes:notes}[tab])()+footer;
  if(draft!==undefined&&tab==='Notes')document.querySelector('#notes').value=draft;
  const records=document.querySelector('.records');if(records&&old!=null)records.scrollTop=old;
 }
-const verdicts=[['fail','Échec'],['pass','Réussite'],['immune','Immunité'],['roll','Lancer ici']];
+const verdicts=[['','À confirmer par le MJ'],['fail','Échec'],['pass','Réussite'],['immune','Immunité'],['roll','Lancer ici']];
 const localSaveFields=(i='')=>`<div class="data-grid" data-local-save hidden>${field('save-mod'+i,'Modificateur JdS','type="number" min="-20" max="20" value="0"')}${select('save-mode'+i,'Mode du JdS',choices.slice(0,3),'normal')}</div>`;
+function resumeAttack(){
+ const pending=state().pendingAttack;
+ if(!pending)throw Error('Aucun jet en attente.');
+ const {id,operation,target,rolled}=pending, bonus=id==='trait'?identity.attack:2;
+ const title=spellById[id]?.name??'Bâton';
+ open(title,`<p class="summary"><strong>${escape(target.name)}</strong> · Attaque ${rolled.natural+bonus} · d20 [${rolled.dice.join(', ')}] ${mod(bonus)}</p>
+ ${select('verdict','Décision du MJ',[['','À confirmer par le MJ'],['hit','Touché'],['miss','Raté'],['critical','Critique']],'')}`,f=>{
+  const verdict=f.get('verdict');
+  go('resolve-attack',{operation,verdict},{critical:'Critique confirmé',hit:'Touché confirmé',miss:'Raté confirmé'}[verdict]);
+ },'Confirmer le verdict',button('Résoudre avec la CA','local-attack')+button('Annuler le jet','cancel-attack',operation));
+}
+function localAttack(){
+ const pending=state().pendingAttack;
+ if(!pending)throw Error('Aucun jet en attente.');
+ const {id,operation,target,rolled}=pending, bonus=id==='trait'?identity.attack:2;
+ open('Résoudre avec la CA',`<p class="summary">${escape(target.name)} · Attaque ${rolled.natural+bonus} · Si le MJ te délègue la résolution, indique la CA convenue.</p>
+ ${field('ac','CA de la cible','type="number" min="0" max="60" required')}`,f=>{
+  const ac=numeric(f,'ac');
+  const verdict=rolled.natural===20?'critical':rolled.natural!==1&&rolled.natural+bonus>=ac?'hit':'miss';
+  go('resolve-attack',{operation,verdict},{critical:'Critique confirmé',hit:'Touché confirmé',miss:'Raté confirmé'}[verdict]);
+ },'Résoudre à partir de la CA',button('Revenir au verdict','resume-attack'));
+}
 function attackDialog(spell,opportunity=false){
  const id=spell?.id??'staff', title=spell?.name??'Bâton';
- let tracked;
- open(title,`<p class="summary">${spell?.notes??'Corps à corps · +2 à l’attaque · 1d6 − 1 (1d8 − 1 à deux mains).'} La touche se décide à la table.</p>${modeForm()}${id==='staff'?check('twoHands','Bâton à deux mains')+check('reaction','Attaque d’opportunité',opportunity):''}`,f=>{
-  const mode=f.get('mode'), rolled=attackRoll(state(),mode,numeric(f,'manual'));
-  tracked={id,mode,rolled,twoHands:f.has('twoHands'),reaction:f.has('reaction')};
-  open(title,`<p class="summary">Attaque ${rolled.natural+(spell?8:2)} · d20 [${rolled.dice.join(', ')}] · Confirme le résultat annoncé par le MJ.</p>${select('verdict','Résolution de l’attaque',[['hit','Touché'],['miss','Raté'],['critical','Critique']],rolled.natural===20?'critical':rolled.natural===1?'miss':'hit')}`,g=>{
-   const verdict=g.get('verdict');go(spell?'cast':'weapon',{...tracked,verdict},verdict==='critical'?'Critique confirmé':verdict==='hit'?'Touché confirmé':'Raté confirmé');
-  },'Résoudre');
+ if(state().pendingAttack){resumeAttack();return;}
+ open(title,`<p class="summary">${spell?.notes??'Corps à corps · +2 à l’attaque · 1d6 − 1 (1d8 − 1 à deux mains).'} La touche se décide à la table.</p>
+ <div class="data-grid">${savedTargets()}${field('freeTarget','Ou saisir un nom','maxlength="100"')}</div>
+ ${modeForm()}${id==='staff'?check('twoHands','Bâton à deux mains')+check('reaction','Attaque d’opportunité',opportunity):''}`,f=>{
+  store.run('prepare-attack',{id,target:getTarget(f),mode:f.get('mode'),manual:numeric(f,'manual'),twoHands:f.has('twoHands'),reaction:f.has('reaction')});
+  resumeAttack();
   return false;
  },'Lancer le d20');
 }
@@ -174,16 +253,25 @@ function targetRows(kind,index,t){
  return `<fieldset class="cast-target" data-index="${index}"><legend>Cible ${index+1}</legend>
  <div class="data-grid">${select(prefix+'-id-'+index,'Cible connue',characters,t?.id)}${field(prefix+'-name-'+index,'Ou nom libre','maxlength="100"')}</div>
  ${kind==='pool'?`<div class="data-grid">${field('hp-'+index,'PV actuels','type="number" min="0" max="9999"')}${check('immune-'+index,'Immunisée')}</div>`:
- `<div class="data-grid">${select('save-'+index,'Sauvegarde confirmée',verdicts,'fail')}${kind==='banni'?check('native-'+index,'Originaire de ce plan',true):spellById[kind]?.element?select('defense-'+index,'Défense',[['normal','Normale'],['resist','Résistance'],['vulnerable','Vulnérabilité']],'normal'):''}</div>${localSaveFields('-'+index)}`}
+ `<div class="data-grid">${select('save-'+index,'Sauvegarde confirmée',verdicts,'')}${kind==='banni'?check('native-'+index,'Originaire de ce plan',true):spellById[kind]?.element?select('defense-'+index,'Défense',[['normal','Normale'],['resist','Résistance'],['vulnerable','Vulnérabilité']],'normal'):''}</div>${localSaveFields('-'+index)}`}
  </fieldset>`;
 }
-function spellDialog(spell){
+function spellDialog(spell,level){
  if(spell.kind==='attack'){attackDialog(spell);return;}
  const s=state(), l=spell.level, available=l?slotMax.flatMap((_,i)=>i>=l&&s.slots[i]>0?[[i,'Niveau '+i+' · '+s.slots[i]+' disponible(s)']]:[]):[];
  if(l&&(!available.length||!s.prepared.includes(spell.id)))throw Error(s.prepared.includes(spell.id)?'Aucun emplacement utilisable.':'Ce sort n’est pas préparé.');
+ if(l&&level===undefined&&available.length>1){
+  open(spell.name,`<p class="summary">${times[spell.time]} · un emplacement</p>${select('level','Niveau du lancement',available,available[0][0])}`,f=>{
+   spellDialog(spell,numeric(f,'level'));
+   return false;
+  },'Choisir ce niveau');
+  return;
+ }
+ const castLevel=level??available[0]?.[0]??0;
+ if(l&&!available.some(([n])=>n===castLevel))throw Error('Emplacement indisponible.');
  const targeted=['save','pool'].includes(spell.kind);
  const first=selected();
- let body=`<p class="summary">${spell.notes}</p>${l?select('level','Emplacement',available,available[0][0]):''}`;
+ let body=`<p class="summary">${spell.notes}</p>${l?`<p class="spell-cost">${times[spell.time]} · emplacement niveau ${castLevel} · ${s.slots[castLevel]} restant(s)</p>`:''}`;
  if(spell.concentration&&s.concentration)body+=check('replace','Remplacer la concentration sur '+escape(s.concentration.name));
  if(targeted){
   body+=`<div data-rows>${targetRows(spell.kind==='pool'?'pool':spell.id,0,first)}</div>`;
@@ -202,18 +290,20 @@ function spellDialog(spell){
    const i=row.dataset.index,id=f.get(prefix+'-id-'+i),name=String(f.get(prefix+'-name-'+i)||'').trim();
    const target=name?{id:'nom:'+name.toLowerCase(),name}:allTargets().find(t=>t.id===id);
    if(!target){if(row===dialog.querySelector('.cast-target'))throw Error('Choisis la première cible.');return [];}
+   if(spell.kind==='save'&&!f.get('save-'+i))throw Error('Confirme la sauvegarde de '+target.name+' ou choisis Lancer ici.');
    if(spell.kind==='pool'&&!String(f.get('hp-'+i)).length&&!f.has('immune-'+i))throw Error('Saisis les PV connus ou confirme l’immunité.');
    return [{...target,result:f.get('save-'+i),hp:numeric(f,'hp-'+i),immune:f.has('immune-'+i),native:f.has('native-'+i),resist:f.get('defense-'+i)==='resist',vulnerable:f.get('defense-'+i)==='vulnerable',modifier:numeric(f,'save-mod-'+i),advantage:f.get('save-mode-'+i)}];
   }):[getTarget(f)].filter(Boolean);
+  if(new Set(targets.map(t=>t.id)).size!==targets.length)throw Error('Chaque cible doit apparaître une seule fois.');
   if(spell.id==='suggestion'&&!String(f.get('note')??'').trim())throw Error('Indique la suggestion annoncée.');
-  go('cast',{id:spell.id,level:numeric(f,'level'),replace:f.has('replace'),eligible:f.has('eligible'),targets,
+  go('cast',{id:spell.id,level:castLevel,replace:f.has('replace'),eligible:f.has('eligible'),targets,
    element:f.get('element'),amount:f.get('amount'),enemyLevel:numeric(f,'enemyLevel'),mode:f.get('mode'),manual:numeric(f,'manual'),note:f.get('note'),invisible:f.has('invisible')},
    spell.kind==='save'?'Sauvegardes confirmées':spell.kind==='shield'?'Réaction confirmée':'Incantation confirmée');
  },'Lancer le sort');
  extraForm=()=>{
   const rows=dialog.querySelector('[data-rows]');
   if(!rows)return;
-  const max=spell.extraTarget?1+Number(dialog.querySelector('[name=level]').value)-l:16;
+  const max=spell.extraTarget?1+castLevel-l:16;
   if(rows.children.length>=max)throw Error('Limite de cibles atteinte pour ce niveau.');
   rows.insertAdjacentHTML('beforeend',targetRows(spell.kind==='pool'?'pool':spell.id,rows.children.length));
  };
@@ -225,7 +315,7 @@ function techniqueDialog(id){
  const status=id==='maintien'?check('eligible','La cible peut toujours me voir ou m’entendre et reste à 1,5 m.'):
  `<div class="data-grid">${savedTargets()}${field('freeTarget','Ou saisir un nom','maxlength="100"')}</div>
  ${check('eligible',id==='instinct'?'L’attaque me vise, le résultat est inconnu et une autre cible est à portée.':id==='regard'?'La cible est à 1,5 m, je la vois et elle me voit ou m’entend.':'Je vois la cible et elle est à 9 m ou moins.')}
- ${select('verdict','JdS '+(id==='tele'?'FOR':'SAG')+' DD '+dc,id==='tele'?[...verdicts.slice(0,2),['voluntary','Échec volontaire'],['roll','Lancer ici']]:verdicts,'fail')}${localSaveFields()}`;
+ ${select('verdict','JdS '+(id==='tele'?'FOR':'SAG')+' DD '+dc,id==='tele'?[...verdicts.slice(0,3),['voluntary','Échec volontaire'],['roll','Lancer ici']]:verdicts,'')}${localSaveFields()}`;
  open(a.name,`<p class="summary">${a.notes}</p>${status}
  ${id==='tele'?select('direction','Déplacement',[['toward','Attirer de 1,5 m'],['away','Repousser de 1,5 m']],'toward'):''}
  ${id==='instinct'?field('note','Créature la plus proche à portée','maxlength="100"'):''}`,f=>{
@@ -233,8 +323,9 @@ function techniqueDialog(id){
  },id==='maintien'?'Maintenir':'Confirmer à la table');
 }
 function ability(id){
- const s=state(),time=techniques[id]?.time??spellById[id]?.time??'action';
- if(disabled(s)||!s.economy[time]||(s.closed&&time!=='reaction'))throw Error(times[time]+' indisponible.');
+ if(id==='tele'&&!state().teleAbility){settings();return;}
+ const reason=abilityReason(id);
+ if(reason)throw Error(reason);
  if(id==='staff')attackDialog();
  else if(techniques[id])techniqueDialog(id);
  else if(spellById[id])spellDialog(spellById[id]);
@@ -325,7 +416,11 @@ function action(cmd,id){
  switch(cmd){
  case 'close':dialog.close();break;
  case 'tab':if(tab!==id){++lastNotice;clearTimeout(cleanup);stage?.remove();ribbon.hidden=true;window.CompanionResultFocus?.hide();}tab=id;render();break;
- case 'filter':filter=id;if(id!=='all'&&spellById[active].level!==Number(id))active=spells.find(x=>x.level===Number(id)).id;render();break;
+ case 'filter':filter=id;render();break;
+ case 'favorite':store.run('favorite',{id});break;
+ case 'resume-attack':resumeAttack();break;
+ case 'local-attack':localAttack();break;
+ case 'cancel-attack':store.run('cancel-attack',{operation:id});dialog.close();break;
  case 'spell':active=id;render();break;
  case 'ability':ability(id);break;
  case 'add-target':extraForm?.();break;
@@ -342,8 +437,8 @@ function action(cmd,id){
  case 'recovery':recovery();break;
  case 'effects':effects();break;
  case 'drop':go('drop');effects();break;
- case 'expire':go('effect',{key:id});effects();break;
- case 'consume':go('effect',{key:id,consume:true});effects();break;
+ case 'expire':go('effect',{key:id});if(dialog.open)effects();break;
+ case 'consume':go('effect',{key:id,consume:true});if(dialog.open)effects();break;
  case 'gaze-end':go('gaze-end');if(dialog.open)effects();break;
  case 'clock':open('Temps écoulé',field('seconds','Secondes écoulées','type="number" min="1" max="86400" value="60" required'),f=>go('time',{seconds:numeric(f,'seconds')}));break;
  case 'conc':{
@@ -389,14 +484,23 @@ dialog.addEventListener('change',e=>{
  }
 });
 dialog.addEventListener('submit',async e=>{
- e.preventDefault();const handler=submitForm;if(!handler)return;
- const f=new FormData(e.target);const submit=e.submitter;submit.disabled=true;
+ e.preventDefault();const handler=submitForm;if(!handler||submitting)return;
+ const f=new FormData(e.target);const submit=e.submitter;submitting=true;if(submit)submit.disabled=true;
  try{const result=await handler(f);if(result!==false&&handler===submitForm&&dialog.open)dialog.close();}
  catch(error){dialog.querySelector('[data-error]').textContent=error.message;}
- finally{submit.disabled=false;}
+ finally{submitting=false;if(submit)submit.disabled=false;}
 });
 let pendingNotes;
 root.addEventListener('input',e=>{
+ if(e.target.name==='spell-query'){
+  query=e.target.value;
+  const cursor=e.target.selectionStart;
+  render();
+  const search=root.querySelector('[name=spell-query]');
+  search.focus({preventScroll:true});
+  if(cursor!==null)search.setSelectionRange(cursor,cursor);
+  return;
+ }
  if(e.target.id!=='notes')return;
  clearTimeout(pendingNotes);const text=e.target.value;
  pendingNotes=setTimeout(()=>{store.run('notes',{text});document.querySelector('#notes-status')?.replaceChildren('Notes enregistrées sur cet appareil.');},220);
@@ -406,4 +510,4 @@ window.addEventListener('storage',e=>{if(e.key===key)message('Autre onglet', 'Un
 network=tableClient({store,portrait:new URL('./assets/embleme.webp',location.href).href,storage:sessionStorage,change:render});
 store.subscribe(render);
 render();network.resume();
-if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./service-worker.js').catch(()=>{});
+if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./service-worker.js',{updateViaCache:'none'}).catch(()=>{});
