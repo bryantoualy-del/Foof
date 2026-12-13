@@ -13,8 +13,17 @@ Références de départ sur `main` · Foof `ff1668d`, Kobe `dafe92b`, Samoth `3a
 | Cache PWA | Installation locale et remplacement de l’ancien cache dans Chromium et WebKit avec une URL sous `/Foof/dist/`. La migration conserve les PV et les notes V1 et charge le composant corrigé hors ligne. |
 | GitHub Pages | La version publique de départ sert encore le composant tronqué sous `/Foof/dist/`. Le chargement de la version corrigée sur le site public reste à confirmer après publication. |
 
+## Parcours rapides
+
+- **Attaque avec cible active** · une pression sur Trait de feu lance le d20, une pression sur Raté, Touché ou Critique confirme. Le total, le détail du d20 et la cible sont dans le même dialogue. Sans cible active, Foof utilise « Cible annoncée » et laisse la cible modifiable dans ce dialogue, sans relancer le d20.
+- **Sort de zone** · Boule de feu et Mains brûlantes proposent le niveau et les compteurs d’échecs, de réussites et d’immunités dans le même dialogue. Le détail par cible permet de préciser les noms et les défenses.
+- **Dés physiques** · le bouton Jet à côté de la cible permet de préparer le d20, le mode de jet ou le bâton à deux mains. L’option s’applique au prochain jet d’attaque.
+- Chromium tactile à 1180 × 820 · sélection directe d’une cible connue, verdict direct après reprise du jet, annulation, changement de cible sans nouveau d20, trois compteurs de Boule de feu, cibles nommées, Fouet surclassé, Piqûre et maintien du Regard.
+
 ## Captures à 1180 × 820
 
+- [Confirmation de Trait de feu](../../docs/recette/confirmation-touche-1180x820.webp)
+- [Compteurs de Boule de feu](../../docs/recette/compteurs-boule-1180x820.webp)
 - [Combat](../../docs/recette/combat-1180x820.webp)
 - [Grimoire](../../docs/recette/grimoire-1180x820.webp)
 - [Boule de feu multicible](../../docs/recette/resultat-multicible-1180x820.webp)

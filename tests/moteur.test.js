@@ -131,6 +131,9 @@ test('Une attaque en attente survit à la sauvegarde et ne dépense son coût qu
  assert.throws(()=>go(restored,'resolve-attack',{operation,verdict:''}),/décision/);
  const resolved=transition(restored,'resolve-attack',{operation,verdict:'miss'},die);
  assert.equal(resolved.result.attack.target,'A');
+ const retargeted=transition(restored,'resolve-attack',{operation,verdict:'critical',target:b},die);
+ assert.equal(retargeted.result.attack.target,'B');
+ assert.equal(retargeted.result.attack.total,28);
  assert.equal(resolved.result.attack.total,28);
  assert.equal(resolved.result.verdict,'Raté');
  assert.equal(resolved.result.fx,'');

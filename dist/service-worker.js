@@ -1,4 +1,4 @@
-const CACHE='foof-observatoire-v1.1.0';
+const CACHE='foof-observatoire-v1.1.1';
 const SHELL=[
  "./",
  "./app.js",

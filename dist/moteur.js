@@ -277,7 +277,8 @@ function apply(s,type,p,rng){
   require(pending?.operation===p.operation,'Ce jet a déjà été résolu ou annulé.');
   require(['hit','miss','critical'].includes(p.verdict),'Indique la décision de touche.');
   s.pendingAttack=null;
-  const payload={...pending,verdict:p.verdict};
+  const target=p.target&&label(p.target.name)?{id:label(p.target.id),name:label(p.target.name)}:pending.target;
+  const payload={...pending,target,verdict:p.verdict};
   if(pending.id==='trait')return cast(s,payload,rng);
   spend(s,pending.reaction?'reaction':'action');
   return strike(s,payload,rng);

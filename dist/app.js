@@ -4,7 +4,7 @@ import {tableClient} from './connect.js';
 
 const root=document.querySelector('#mock'), dialog=document.querySelector('#dialogue'), ribbon=document.querySelector('#resolution');
 const store=openStore(localStorage);
-let submitting=false;
+let submitting=false, nextAttack={};
 let network, tab='Combat', active='fouet', filter='all', query='', lastNotice=0, cleanup=0, stage, submitForm, extraForm;
 const state=()=>store.getState(), view=()=>network?.view()??{targets:[]};
 const tabs=['Combat','Grimoire','Groupe','Personnage','Inventaire','Notes'];
@@ -25,6 +25,8 @@ const choices=[['normal','Normal'],['adv','Avantage'],['dis','Désavantage'],['m
 const modeForm=(mode=state().style)=>`<div class="data-grid">${select('mode','Mode de jet',choices,mode)}${field('manual','d20 manuel','type="number" min="1" max="20" inputmode="numeric"')}</div>`;
 const numeric=(f,key)=>Number(f.get(key));
 const selected=()=>allTargets().find(t=>t.id===state().targetId);
+const announced=()=>({id:crypto.randomUUID(),name:'Cible annoncée'});
+const submitChoice=(text,name,value,style='quiet')=>`<button type="submit" class="${style}" name="${name}" value="${value}">${text}</button>`;
 function allTargets(){
  const local=state().targets;
  return [...new Map([...view().targets,...local].map(t=>[t.id,t])).values()];
@@ -68,10 +70,12 @@ function showResult(result,banner='Résolution confirmée'){
 }
 function message(title,summary){showResult({title,summary,marks:[]});}
 function go(type,payload,banner){const result=store.run(type,payload).result;showResult(result,banner);return result;}
-function open(title,body,save,cta='Valider',extra=''){
- const cancel=button('Fermer','close');
+function open(title,body,save,cta='Valider',extra='',variant=''){
+ const cancel=variant==='hit'?button('Annuler le jet','cancel-attack',state().pendingAttack.operation):button('Fermer','close');
+ dialog.classList.toggle('hit-box',variant==='hit');
+ dialog.setAttribute('aria-label',title);
  submitForm=save;extraForm=null;
- dialog.innerHTML=`<form><h2>${escape(title)}</h2>${body}<div class="form-error" data-error role="alert"></div><div class="buttons">${extra}${cancel}${save?`<button class="primary" type="submit">${cta}</button>`:''}</div></form>`;
+ dialog.innerHTML=`<form><h2>${escape(title)}</h2>${body}<div class="form-error" data-error role="alert"></div><div class="buttons">${extra}${cancel}${save&&cta?`<button class="primary" type="submit">${cta}</button>`:''}</div></form>`;
  if(!dialog.open)dialog.showModal();
 }
 function head(){
@@ -134,7 +138,7 @@ function combat(){
  ].join('');
  return `<div class="layout"><aside class="panel portrait" aria-label="Portrait de Foof Houn"><div class="portrait-copy"><h2>L’Ermite<br>des Arcanes</h2><small>Humain · Loyal Neutre</small></div></aside><div class="center">
  <section class="panel panel-body"><div class="panel-head"><h2>Actions rapides</h2><small>${s.closed?'Tour terminé':n.turnKey?'Tour ouvert par le MJ':n.session?.name?escape(n.session.name):'Tour local'}</small></div>
- <button class="target" data-cmd="target"><span class="caret">◎</span><strong>${escape(t?.name??'Choisir la cible')}</strong><span class="distance">${Number.isFinite(t?.distance)?escape(t.distance)+' m':''}</span><span class="caret">⌄</span></button>
+ <div class="combat-target"><button class="target" data-cmd="target"><span class="caret">◎</span><strong>${escape(t?.name??'Choisir la cible')}</strong><span class="distance">${Number.isFinite(t?.distance)?escape(t.distance)+' m':''}</span><span class="caret">⌄</span></button>${button('Jet · '+(choices.find(([id])=>id===(nextAttack.mode??s.style))?.[1]??'Normal'),'attack-options')}</div>
 
  ${s.pendingAttack?button('Reprendre le jet · '+escape(s.pendingAttack.target.name),'resume-attack','','pending-attack'):''}
  <div class="action-grid">${[s.gaze?'maintien':'regard','trait','piqure','fouet','boule','staff'].map(quick).join('')}</div>
@@ -214,38 +218,67 @@ function render(){
 }
 const verdicts=[['','À confirmer par le MJ'],['fail','Échec'],['pass','Réussite'],['immune','Immunité'],['roll','Lancer ici']];
 const localSaveFields=(i='')=>`<div class="data-grid" data-local-save hidden>${field('save-mod'+i,'Modificateur JdS','type="number" min="-20" max="20" value="0"')}${select('save-mode'+i,'Mode du JdS',choices.slice(0,3),'normal')}</div>`;
+const hitBanners={critical:'Critique confirmé',hit:'Touché confirmé',miss:'Raté confirmé'};
+function decideAttack(pending,verdict,target=pending.target){
+ if(!Object.hasOwn(hitBanners,verdict))throw Error('Choisis la décision du MJ.');
+ go('resolve-attack',{operation:pending.operation,verdict,target},hitBanners[verdict]);
+}
+function targetOverride(target){
+ return `<details class="cast-details"><summary>Changer de cible</summary><div class="data-grid">
+ ${savedTargets('Cible connue',target.id)}${field('freeTarget','Ou saisir un nom','maxlength="100"')}</div></details>`;
+}
 function resumeAttack(){
  const pending=state().pendingAttack;
  if(!pending)throw Error('Aucun jet en attente.');
- const {id,operation,target,rolled}=pending, bonus=id==='trait'?identity.attack:2;
+ const {id,target,rolled}=pending, bonus=id==='trait'?identity.attack:2;
  const title=spellById[id]?.name??'Bâton';
- open(title,`<p class="summary"><strong>${escape(target.name)}</strong> · Attaque ${rolled.natural+bonus} · d20 [${rolled.dice.join(', ')}] ${mod(bonus)}</p>
- ${select('verdict','Décision du MJ',[['','À confirmer par le MJ'],['hit','Touché'],['miss','Raté'],['critical','Critique']],'')}`,f=>{
-  const verdict=f.get('verdict');
-  go('resolve-attack',{operation,verdict},{critical:'Critique confirmé',hit:'Touché confirmé',miss:'Raté confirmé'}[verdict]);
- },'Confirmer le verdict',button('Résoudre avec la CA','local-attack')+button('Annuler le jet','cancel-attack',operation));
+ const normal=rolled.natural>1&&rolled.natural<20;
+ const miss=rolled.natural!==20?submitChoice('Raté','verdict','miss','hit-no'):'';
+ const hit=rolled.natural!==1?submitChoice(normal?'Touché':'Critique','verdict',normal?'hit':'critical','hit-yes'):'';
+ open(title,`<p class="hit-target">Cible · <span data-hit-target data-initial-target="${escape(target.name)}">${escape(target.name)}</span></p><div class="hit-roll">${rolled.natural+bonus}</div>
+ <p class="hit-detail">d20 [${rolled.dice.join(', ')}] · bonus ${mod(bonus)}</p>
+ <p class="hit-question">Est-ce que l’attaque touche ?</p>
+ <div class="hit-actions">${miss}${hit}</div>
+ ${targetOverride(target)}
+ <details class="cast-details"><summary>Autre décision</summary><div class="buttons">
+ ${normal?submitChoice('Critique confirmé','verdict','critical'):''}
+ ${button('Résoudre avec la CA','local-attack')}</div></details>`,f=>{
+  decideAttack(pending,f.get('verdict'),getTarget(f)??target);
+ },null,'','hit');
 }
-function localAttack(){
+function localAttack(picked){
  const pending=state().pendingAttack;
  if(!pending)throw Error('Aucun jet en attente.');
- const {id,operation,target,rolled}=pending, bonus=id==='trait'?identity.attack:2;
- open('Résoudre avec la CA',`<p class="summary">${escape(target.name)} · Attaque ${rolled.natural+bonus} · Si le MJ te délègue la résolution, indique la CA convenue.</p>
+ const {id,rolled}=pending, target=picked??pending.target, bonus=id==='trait'?identity.attack:2;
+ open('Résoudre avec la CA',`<p class="summary">${escape(target.name)} · Attaque ${rolled.natural+bonus}</p>
  ${field('ac','CA de la cible','type="number" min="0" max="60" required')}`,f=>{
   const ac=numeric(f,'ac');
-  const verdict=rolled.natural===20?'critical':rolled.natural!==1&&rolled.natural+bonus>=ac?'hit':'miss';
-  go('resolve-attack',{operation,verdict},{critical:'Critique confirmé',hit:'Touché confirmé',miss:'Raté confirmé'}[verdict]);
+  decideAttack(pending,rolled.natural===20?'critical':rolled.natural!==1&&rolled.natural+bonus>=ac?'hit':'miss',target);
  },'Résoudre à partir de la CA',button('Revenir au verdict','resume-attack'));
 }
+function attackOptions(onRoll){
+ const mode=nextAttack.mode??state().style;
+ open('Jet d’attaque',`${modeForm(mode)}${check('twoHands','Bâton à deux mains',nextAttack.twoHands)}`,f=>{
+  const picked=f.get('mode'), manual=numeric(f,'manual');
+  if(picked==='manual'&&(!Number.isInteger(manual)||manual<1||manual>20))throw Error('Saisis un d20 entre 1 et 20.');
+  nextAttack={mode:picked,manual,twoHands:f.has('twoHands')};
+  if(onRoll){onRoll();return false;}
+  render();
+ },onRoll?'Lancer le d20':'Appliquer au prochain jet');
+}
 function attackDialog(spell,opportunity=false){
- const id=spell?.id??'staff', title=spell?.name??'Bâton';
+ const id=spell?.id??'staff';
  if(state().pendingAttack){resumeAttack();return;}
- open(title,`<p class="summary">${spell?.notes??'Corps à corps · +2 à l’attaque · 1d6 − 1 (1d8 − 1 à deux mains).'} La touche se décide à la table.</p>
- <div class="data-grid">${savedTargets()}${field('freeTarget','Ou saisir un nom','maxlength="100"')}</div>
- ${modeForm()}${id==='staff'?check('twoHands','Bâton à deux mains')+check('reaction','Attaque d’opportunité',opportunity):''}`,f=>{
-  store.run('prepare-attack',{id,target:getTarget(f),mode:f.get('mode'),manual:numeric(f,'manual'),twoHands:f.has('twoHands'),reaction:f.has('reaction')});
-  resumeAttack();
-  return false;
- },'Lancer le d20');
+ const mode=nextAttack.mode??state().style;
+ if(mode==='manual'&&!nextAttack.manual){attackOptions(()=>attackDialog(spell,opportunity));return;}
+ store.run('prepare-attack',{id,target:selected()??announced(),mode,manual:nextAttack.manual,twoHands:nextAttack.twoHands,reaction:opportunity});
+ nextAttack={};
+ render();
+ resumeAttack();
+}
+function rowChoices(name,options){
+ return `<div class="save-choices" role="group" aria-label="Décision de sauvegarde">${options.map(([id,text])=>
+ `<label class="save-choice"><input type="radio" name="${name}" value="${id}"><span>${text}</span></label>`).join('')}</div>`;
 }
 function targetRows(kind,index,t){
  const prefix=kind==='pool'?'pool':'cast';
@@ -253,29 +286,61 @@ function targetRows(kind,index,t){
  return `<fieldset class="cast-target" data-index="${index}"><legend>Cible ${index+1}</legend>
  <div class="data-grid">${select(prefix+'-id-'+index,'Cible connue',characters,t?.id)}${field(prefix+'-name-'+index,'Ou nom libre','maxlength="100"')}</div>
  ${kind==='pool'?`<div class="data-grid">${field('hp-'+index,'PV actuels','type="number" min="0" max="9999"')}${check('immune-'+index,'Immunisée')}</div>`:
- `<div class="data-grid">${select('save-'+index,'Sauvegarde confirmée',verdicts,'')}${kind==='banni'?check('native-'+index,'Originaire de ce plan',true):spellById[kind]?.element?select('defense-'+index,'Défense',[['normal','Normale'],['resist','Résistance'],['vulnerable','Vulnérabilité']],'normal'):''}</div>${localSaveFields('-'+index)}`}
+ `${rowChoices('save-'+index,verdicts.slice(1))}
+ ${kind==='banni'?check('native-'+index,'Originaire de ce plan',true):spellById[kind]?.element?`<details class="cast-details"><summary>Défenses</summary>${select('defense-'+index,'Défense',[['normal','Normale'],['resist','Résistance'],['vulnerable','Vulnérabilité']],'normal')}</details>`:''}
+ ${localSaveFields('-'+index)}`}
  </fieldset>`;
 }
-function spellDialog(spell,level){
+function resolvePiqure(spell){
+ const target=selected()??announced();
+ open(spell.name,`<p class="hit-target">Cible · <span data-hit-target data-initial-target="${escape(target.name)}">${escape(target.name)}</span></p><p class="spell-cost">JdS INT · DD ${identity.dc}</p>
+ <div class="hit-actions">${submitChoice('Échec','verdict','fail','hit-yes')}${submitChoice('Réussite','verdict','pass','hit-no')}</div>
+ ${targetOverride(target)}
+ <details class="cast-details"><summary>Autre décision ou défense</summary>
+ ${select('defense','Défense',[['normal','Normale'],['resist','Résistance'],['vulnerable','Vulnérabilité']],'normal')}
+ <div class="data-grid">${field('modifier','Modificateur JdS','type="number" min="-20" max="20" value="0"')}${select('save-mode','Mode du JdS',choices.slice(0,3),'normal')}</div>
+ <div class="buttons">${submitChoice('Immunité','verdict','immune')}${submitChoice('Lancer ici','verdict','roll')}</div></details>`,f=>{
+  const verdict=f.get('verdict');
+  if(!verdict)throw Error('Indique la décision de sauvegarde.');
+  go('cast',{id:spell.id,targets:[{...(getTarget(f)??target),result:verdict,modifier:numeric(f,'modifier'),advantage:f.get('save-mode'),
+   resist:f.get('defense')==='resist',vulnerable:f.get('defense')==='vulnerable'}]},'Sauvegarde confirmée');
+ },null);
+}
+const areaDamage=new Set(['boule','mains']);
+const counts=[['fail','Échecs'],['pass','Réussites'],['immune','Immunités']];
+function areaCounts(){
+ return `<div class="target-counts" aria-label="Nombre de cibles">${counts.map(([id,label])=>
+ `<div class="count-group">${field('count-'+id,label,'type="number" min="0" max="16" inputmode="numeric" value="0" required')}
+ <div class="count-steps"><button type="button" class="quiet" data-cmd="count-down" data-id="${id}" aria-label="Retirer · ${label}">−</button>
+ <button type="button" class="quiet" data-cmd="count-up" data-id="${id}" aria-label="Ajouter · ${label}">+</button></div></div>`).join('')}</div>
+ <p data-target-total class="detail-text" aria-live="polite">0 cible</p>
+ ${check('named','Détailler les cibles et leurs défenses')}`;
+}
+function readCounts(f){
+ const values=counts.map(([id])=>[id,numeric(f,'count-'+id)]);
+ if(values.some(([,n])=>!Number.isInteger(n)||n<0)||values.reduce((sum,[,n])=>sum+n,0)>16)throw Error('Indique jusqu’à 16 cibles.');
+ let index=0;
+ const targets=values.flatMap(([result,n])=>Array.from({length:n},()=>({id:crypto.randomUUID(),name:'Cible '+(++index),result})));
+ if(!targets.length)throw Error('Indique au moins une cible parmi les échecs, réussites ou immunités.');
+ return targets;
+}
+function spellDialog(spell){
  if(spell.kind==='attack'){attackDialog(spell);return;}
+ if(spell.id==='piqure'){resolvePiqure(spell);return;}
  const s=state(), l=spell.level, available=l?slotMax.flatMap((_,i)=>i>=l&&s.slots[i]>0?[[i,'Niveau '+i+' · '+s.slots[i]+' disponible(s)']]:[]):[];
  if(l&&(!available.length||!s.prepared.includes(spell.id)))throw Error(s.prepared.includes(spell.id)?'Aucun emplacement utilisable.':'Ce sort n’est pas préparé.');
- if(l&&level===undefined&&available.length>1){
-  open(spell.name,`<p class="summary">${times[spell.time]} · un emplacement</p>${select('level','Niveau du lancement',available,available[0][0])}`,f=>{
-   spellDialog(spell,numeric(f,'level'));
-   return false;
-  },'Choisir ce niveau');
-  return;
- }
- const castLevel=level??available[0]?.[0]??0;
- if(l&&!available.some(([n])=>n===castLevel))throw Error('Emplacement indisponible.');
  const targeted=['save','pool'].includes(spell.kind);
+ const area=areaDamage.has(spell.id);
  const first=selected();
- let body=`<p class="summary">${spell.notes}</p>${l?`<p class="spell-cost">${times[spell.time]} · emplacement niveau ${castLevel} · ${s.slots[castLevel]} restant(s)</p>`:''}`;
+ let body=`<details class="cast-details"><summary>Description du sort</summary><p class="summary">${spell.notes}</p></details>
+ ${l?select('level','Emplacement',available,available[0][0]):''}`;
+ if(spell.kind==='save')body+=`<p class="spell-cost">JdS ${spell.ability} · DD ${identity.dc}</p>`;
  if(spell.concentration&&s.concentration)body+=check('replace','Remplacer la concentration sur '+escape(s.concentration.name));
+ if(area)body+=areaCounts();
  if(targeted){
-  body+=`<div data-rows>${targetRows(spell.kind==='pool'?'pool':spell.id,0,first)}</div>`;
-  if(spell.extraTarget||spell.kind==='pool'||['mains','boule'].includes(spell.id))body+=button('+ Ajouter une cible','add-target','','quiet');
+  body+=`<div data-named ${area?'hidden':''}><div data-rows>${targetRows(spell.kind==='pool'?'pool':spell.id,0,first)}</div>`;
+  if(spell.extraTarget||spell.kind==='pool'||area)body+=`<div class="buttons">${button('Retirer la dernière cible','remove-target')}${button('+ Ajouter une cible','add-target')}</div>`;
+  body+='</div>';
  }
  if(['armor','utility'].includes(spell.kind))body+=`<div class="data-grid">${savedTargets('Cible facultative',null)}${field('freeTarget','Ou saisir un nom','maxlength="100"')}</div>`;
  if(spell.kind==='armor')body+=check('eligible','Le bénéficiaire est consentant et sans armure.');
@@ -286,13 +351,14 @@ function spellDialog(spell,level){
  if(spell.id==='main')body+=check('invisible','Rendre la main invisible');
  open(spell.name,body,f=>{
   const prefix=spell.kind==='pool'?'pool':'cast';
-  const targets=targeted?[...dialog.querySelectorAll('.cast-target')].flatMap(row=>{
+  const castLevel=l?numeric(f,'level'):0;
+  const targets=area&&!f.has('named')?readCounts(f):targeted?[...dialog.querySelectorAll('.cast-target')].map(row=>{
    const i=row.dataset.index,id=f.get(prefix+'-id-'+i),name=String(f.get(prefix+'-name-'+i)||'').trim();
    const target=name?{id:'nom:'+name.toLowerCase(),name}:allTargets().find(t=>t.id===id);
-   if(!target){if(row===dialog.querySelector('.cast-target'))throw Error('Choisis la première cible.');return [];}
+   if(!target)throw Error('Renseigne la cible '+(Number(i)+1)+'.');
    if(spell.kind==='save'&&!f.get('save-'+i))throw Error('Confirme la sauvegarde de '+target.name+' ou choisis Lancer ici.');
    if(spell.kind==='pool'&&!String(f.get('hp-'+i)).length&&!f.has('immune-'+i))throw Error('Saisis les PV connus ou confirme l’immunité.');
-   return [{...target,result:f.get('save-'+i),hp:numeric(f,'hp-'+i),immune:f.has('immune-'+i),native:f.has('native-'+i),resist:f.get('defense-'+i)==='resist',vulnerable:f.get('defense-'+i)==='vulnerable',modifier:numeric(f,'save-mod-'+i),advantage:f.get('save-mode-'+i)}];
+   return {...target,result:f.get('save-'+i),hp:numeric(f,'hp-'+i),immune:f.has('immune-'+i),native:f.has('native-'+i),resist:f.get('defense-'+i)==='resist',vulnerable:f.get('defense-'+i)==='vulnerable',modifier:numeric(f,'save-mod-'+i),advantage:f.get('save-mode-'+i)};
   }):[getTarget(f)].filter(Boolean);
   if(new Set(targets.map(t=>t.id)).size!==targets.length)throw Error('Chaque cible doit apparaître une seule fois.');
   if(spell.id==='suggestion'&&!String(f.get('note')??'').trim())throw Error('Indique la suggestion annoncée.');
@@ -303,7 +369,7 @@ function spellDialog(spell,level){
  extraForm=()=>{
   const rows=dialog.querySelector('[data-rows]');
   if(!rows)return;
-  const max=spell.extraTarget?1+castLevel-l:16;
+  const max=spell.extraTarget?1+Number(dialog.querySelector('[name=level]').value)-l:16;
   if(rows.children.length>=max)throw Error('Limite de cibles atteinte pour ce niveau.');
   rows.insertAdjacentHTML('beforeend',targetRows(spell.kind==='pool'?'pool':spell.id,rows.children.length));
  };
@@ -311,16 +377,28 @@ function spellDialog(spell,level){
 function techniqueDialog(id){
  const a=techniques[id],s=state();
  if(id==='tele'&&!s.teleAbility){settings();return;}
- const dc=id==='tele'?11+Math.floor((identity.scores[s.teleAbility]-10)/2):16;
- const status=id==='maintien'?check('eligible','La cible peut toujours me voir ou m’entendre et reste à 1,5 m.'):
- `<div class="data-grid">${savedTargets()}${field('freeTarget','Ou saisir un nom','maxlength="100"')}</div>
- ${check('eligible',id==='instinct'?'L’attaque me vise, le résultat est inconnu et une autre cible est à portée.':id==='regard'?'La cible est à 1,5 m, je la vois et elle me voit ou m’entend.':'Je vois la cible et elle est à 9 m ou moins.')}
- ${select('verdict','JdS '+(id==='tele'?'FOR':'SAG')+' DD '+dc,id==='tele'?[...verdicts.slice(0,3),['voluntary','Échec volontaire'],['roll','Lancer ici']]:verdicts,'')}${localSaveFields()}`;
- open(a.name,`<p class="summary">${a.notes}</p>${status}
+ if(id==='maintien'){
+  open(a.name,check('eligible','La cible peut toujours me voir ou m’entendre et reste à 1,5 m.'),
+   f=>go('technique',{id,eligible:f.has('eligible')}),'Maintenir');
+  return;
+ }
+ const current=selected();
+ const dc=id==='tele'?11+Math.floor((identity.scores[s.teleAbility]-10)/2):identity.dc;
+ const eligible=id==='instinct'?'L’attaque me vise, le résultat est inconnu et une autre cible est à portée.':
+  id==='regard'?'La cible est à 1,5 m, je la vois et elle me voit ou m’entend.':'Je vois la cible et elle est à 9 m ou moins.';
+ open(a.name,`<p class="spell-cost">JdS ${id==='tele'?'FOR':'SAG'} · DD ${dc}</p>
+ ${current?`<p class="hit-target">Cible · <span data-hit-target data-initial-target="${escape(current.name)}">${escape(current.name)}</span></p>${targetOverride(current)}`:
+ `<div class="data-grid">${savedTargets()}${field('freeTarget','Ou saisir un nom','maxlength="100"')}</div>`}
+ ${check('eligible',eligible)}
  ${id==='tele'?select('direction','Déplacement',[['toward','Attirer de 1,5 m'],['away','Repousser de 1,5 m']],'toward'):''}
- ${id==='instinct'?field('note','Créature la plus proche à portée','maxlength="100"'):''}`,f=>{
-  go('technique',{id,target:getTarget(f),eligible:f.has('eligible'),verdict:f.get('verdict')==='voluntary'?'fail':f.get('verdict'),direction:f.get('direction'),note:f.get('note'),modifier:numeric(f,'save-mod'),advantage:f.get('save-mode')},'Sauvegarde confirmée');
- },id==='maintien'?'Maintenir':'Confirmer à la table');
+ ${id==='instinct'?field('note','Créature la plus proche à portée','maxlength="100"'):''}
+ <div class="hit-actions">${submitChoice('Échec','verdict','fail','hit-yes')}${submitChoice('Réussite','verdict','pass','hit-no')}</div>
+ <details class="cast-details"><summary>Autre décision</summary>
+ <div class="data-grid">${field('save-mod','Modificateur JdS','type="number" min="-20" max="20" value="0"')}${select('save-mode','Mode du JdS',choices.slice(0,3),'normal')}</div>
+ <div class="buttons">${id==='tele'?submitChoice('Échec volontaire','verdict','fail'):submitChoice('Immunité','verdict','immune')}${submitChoice('Lancer ici','verdict','roll')}</div></details>`,f=>{
+  go('technique',{id,target:getTarget(f)??current,eligible:f.has('eligible'),verdict:f.get('verdict'),direction:f.get('direction'),note:f.get('note'),
+   modifier:numeric(f,'save-mod'),advantage:f.get('save-mode')},'Sauvegarde confirmée');
+ },null);
 }
 function ability(id){
  if(id==='tele'&&!state().teleAbility){settings();return;}
@@ -400,12 +478,17 @@ function prepare(){
  });
 }
 function target(){
- open('Cible active',`${savedTargets()}${field('freeTarget','Ou ajouter une cible locale','maxlength="100"')}${field('distance','Distance connue en mètres','type="number" min="0" step="0.5"')}`,f=>{
+ const targets=allTargets();
+ const known=targets.map(t=>button(escape(t.name),'select-target',t.id,t.id===state().targetId?'primary':'quiet')).join('');
+ open('Cible active',`${known?`<div class="target-picker">${known}</div>`:''}
+ <details class="cast-details" ${known?'':'open'}><summary>Saisie libre ou distance</summary>
+ ${known?savedTargets('Cible connue'):''}${field('freeTarget','Nom de la cible','maxlength="100"')}${field('distance','Distance connue en mètres','type="number" min="0" step="0.5"')}
+ <div class="buttons">${submitChoice('Choisir la cible','pick','custom','primary')}</div></details>`,f=>{
   const value=getTarget(f),distance=f.get('distance')===''?null:numeric(f,'distance');
   if(!value)throw Error('Choisis ou saisis une cible.');
   if(f.get('freeTarget')||Number.isFinite(distance))store.run('target',{...value,distance});
   else store.run('select-target',{id:value.id});
- });
+ },null,known?button('Effacer la cible active','select-target'):'');
 }
 function gear(id){
  const x=state().gear.find(item=>item.id===id);
@@ -419,16 +502,30 @@ function action(cmd,id){
  case 'filter':filter=id;render();break;
  case 'favorite':store.run('favorite',{id});break;
  case 'resume-attack':resumeAttack();break;
- case 'local-attack':localAttack();break;
+ case 'local-attack':localAttack(getTarget(new FormData(dialog.querySelector('form'))));break;
+ case 'attack-options':attackOptions();break;
  case 'cancel-attack':store.run('cancel-attack',{operation:id});dialog.close();break;
  case 'spell':active=id;render();break;
  case 'ability':ability(id);break;
+ case 'count-up':case 'count-down':{
+  const field=dialog.querySelector(`[name="count-${id}"]`);
+  if(!field||field.disabled)break;
+  cmd==='count-up'?field.stepUp():field.stepDown();
+  field.dispatchEvent(new Event('input',{bubbles:true}));
+  break;
+ }
  case 'add-target':extraForm?.();break;
+ case 'remove-target':{
+  const rows=dialog.querySelector('[data-rows]');
+  if(rows?.children.length>1)rows.lastElementChild.remove();
+  break;
+ }
  case 'health':health();break;
  case 'settings':settings();break;
  case 'connect':connection();break;
  case 'disconnect':network.disconnect();dialog.close();break;
  case 'target':target();break;
+ case 'select-target':store.run('select-target',{id});dialog.close();break;
  case 'roll':rollDialog();break;
  case 'initiative':rollDialog('initiative','Initiative',0);break;
  case 'skill':rollDialog('test',id,identity.skills[id]);break;
@@ -478,14 +575,35 @@ document.addEventListener('click',e=>{
 });
 dialog.addEventListener('change',e=>{
  const field=e.target;
+ if(field.name==='named'){
+  dialog.querySelector('[data-named]').hidden=!field.checked;
+  dialog.querySelector('.target-counts').hidden=field.checked;
+  dialog.querySelector('[data-target-total]').hidden=field.checked;
+  for(const control of dialog.querySelectorAll('[name^="count-"]'))control.disabled=field.checked;
+ }
  if(field.name==='verdict'||/^save-[0-9]+$/.test(field.name)){
   const group=(field.closest('.cast-target')??dialog).querySelector('[data-local-save]');
   if(group)group.hidden=field.value!=='roll';
  }
 });
+dialog.addEventListener('input',e=>{
+ const name=e.target.name;
+ if(name==='target'||name==='freeTarget'){
+  const output=dialog.querySelector('[data-hit-target]');
+  if(output)output.textContent=getTarget(new FormData(dialog.querySelector('form')))?.name??output.dataset.initialTarget;
+ }
+ if(!name?.startsWith('count-'))return;
+ const total=[...dialog.querySelectorAll('[name^="count-"]')].reduce((sum,field)=>sum+Number(field.value),0);
+ dialog.querySelector('[data-target-total]').textContent=total+' cible'+(total>1?'s':'');
+});
+dialog.addEventListener('keydown',e=>{
+ if(e.key==='Enter'&&e.target.matches('input:not([type="radio"]):not([type="checkbox"])')&&dialog.querySelector('.hit-actions'))e.preventDefault();
+});
 dialog.addEventListener('submit',async e=>{
  e.preventDefault();const handler=submitForm;if(!handler||submitting)return;
- const f=new FormData(e.target);const submit=e.submitter;submitting=true;if(submit)submit.disabled=true;
+ const f=new FormData(e.target);const submit=e.submitter;
+ if(submit?.name)f.set(submit.name,submit.value);
+ submitting=true;if(submit)submit.disabled=true;
  try{const result=await handler(f);if(result!==false&&handler===submitForm&&dialog.open)dialog.close();}
  catch(error){dialog.querySelector('[data-error]').textContent=error.message;}
  finally{submitting=false;if(submit)submit.disabled=false;}
