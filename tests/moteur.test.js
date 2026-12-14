@@ -123,3 +123,63 @@ test('Les commandes d’économie consomment et restaurent sans renouveler le to
  assert.equal(s.economy.reaction,true);
  assert.equal(s.economy.movement,9);
 });
+
+test('Une attaque en attente survit à la sauvegarde et ne dépense son coût qu’après décision',()=>{
+ const pending=go(initial(),'prepare-attack',{id:'trait',target:a,mode:'manual',manual:20});
+ assert.equal(pending.economy.action,true);
+ const restored=decode(JSON.stringify(pending)), operation=restored.pendingAttack.operation;
+ assert.throws(()=>go(restored,'resolve-attack',{operation,verdict:''}),/décision/);
+ const resolved=transition(restored,'resolve-attack',{operation,verdict:'miss'},die);
+ assert.equal(resolved.result.attack.target,'A');
+ const retargeted=transition(restored,'resolve-attack',{operation,verdict:'critical',target:b},die);
+ assert.equal(retargeted.result.attack.target,'B');
+ assert.equal(retargeted.result.attack.total,28);
+ assert.equal(resolved.result.attack.total,28);
+ assert.equal(resolved.result.verdict,'Raté');
+ assert.equal(resolved.result.fx,'');
+ assert.equal(resolved.state.economy.action,false);
+ assert.equal(resolved.state.pendingAttack,null);
+ assert.throws(()=>go(resolved.state,'resolve-attack',{operation,verdict:'critical'}),/déjà/);
+ const cancelled=go(restored,'cancel-attack',{operation});
+ assert.equal(cancelled.economy.action,true);
+ assert.equal(cancelled.pendingAttack,null);
+ assert.equal(go(restored,'start-turn').pendingAttack,null);
+});
+
+test('Chaque cible d’une Boule de feu garde ses dégâts et son verdict',()=>{
+ const out=transition(initial(),'cast',{id:'boule',level:3,targets:[a,b,{id:'c',name:'C',result:'immune'}]},die);
+ assert.deepEqual(out.result.marks.map(m=>[m.target,m.detail,m.damage]),[
+  ['A','JdS échoué',24],['B','JdS réussi',12],['C','Immunité',0]
+ ]);
+ assert(out.result.marks.every(mark=>mark.formula==='8d6'&&mark.dice.length===8));
+ assert.throws(()=>go(initial(),'cast',{id:'boule',level:3,targets:[{...a,result:''}]}),/sauvegarde/);
+});
+
+test('Télékinésiste consomme uniquement l’action bonus et une immunité reste explicite',()=>{
+ let s=go(initial(),'settings',{ability:'INT'});
+ const out=transition(s,'technique',{id:'tele',target:a,eligible:true,verdict:'fail',direction:'away'},die);
+ assert.equal(out.state.economy.bonus,false);
+ assert.equal(out.state.economy.action,true);
+ assert.match(out.result.summary,/repoussé/);
+ assert.match(transition(s,'technique',{id:'tele',target:a,eligible:true,verdict:'immune'},die).result.summary,/immunisé/);
+});
+
+test('Les dégâts confirmés entièrement absorbés par les PV temporaires déclenchent un JdS',()=>{
+ let s=go(initial(),'cast',{id:'immo',level:2,targets:[a]});
+ s=go(s,'health',{hp:42,temp:25});
+ s=go(s,'damage',{amount:22,element:'feu'});
+ assert.equal(s.hp,42);
+ assert.equal(s.temp,3);
+ assert.equal(s.checks[0].dc,11);
+});
+
+test('Une sauvegarde V1 récupère les valeurs des nouveaux champs',()=>{
+ const legacy=initial();
+ delete legacy.favorites;
+ delete legacy.pendingAttack;
+ delete legacy.tableTurns;
+ const restored=decode(JSON.stringify(legacy));
+ assert.deepEqual(restored.favorites,[]);
+ assert.equal(restored.pendingAttack,null);
+ assert.deepEqual(restored.tableTurns,{});
+});

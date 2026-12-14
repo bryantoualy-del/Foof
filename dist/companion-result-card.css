@@ -38,3 +38,8 @@ body:has(#companion-result-focus:not([hidden])) #ribbon:not([hidden]) .rb {displ
 
 #companion-result-focus .crf-damage-value{display:flex;align-items:center;gap:6px}
 #companion-result-focus .rpg-damage-icon{width:28px;height:28px;flex:0 0 28px;object-fit:contain}
+
+#companion-result-focus .crf-dice-detail{
+ display:block;margin-top:5px;color:#eadcf4;font-size:11px;line-height:1.35;
+ overflow-wrap:anywhere;
+}

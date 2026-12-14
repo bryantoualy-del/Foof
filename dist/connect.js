@@ -3,6 +3,7 @@ export const id='foof-houn';
 export const capabilities=['table-free-v5','hybrid-resolution-v4','event-receipts','initiative-ack','attack-id-ledger','authoritative-save-v1','state-revisions','condition-revisions'];
 import {armor} from './moteur.js';
 const inviteKey='foof-houn.invitation.v1';
+const cursorKey='foof-houn.table-cursor.v1';
 export function parseInvite(raw){
  const [prefix,endpoint,room,characterId,token,...extra]=String(raw).trim().split('|');
  if(prefix!=='RPGCONNECT'||characterId!==id||!room||!token||extra.length)throw Error('Colle l’invitation RPG Connect destinée à Foof Houn.');
@@ -18,7 +19,22 @@ export function tacticalState(s,epoch,portrait){
 export function tableClient({store,portrait='',storage,Socket=WebSocket,change=()=>{},schedule=setTimeout,cancel=clearTimeout}){
  let socket,invite,epoch=crypto.randomUUID(),last='',timer,generation=0,attempt=0,targetRevision=-1,sessionRevision=-1,sessionEpoch=null;
  const retired=new Set();
- const blank=(status='Autonome')=>({connected:false,gm:false,status,targets:[],session:null,turnKey:null,initiative:null,delivery:null});
+ let awaitingSession=true;
+ function saveCursor(){
+  try{storage?.setItem(cursorKey,JSON.stringify({endpoint:invite.endpoint,room:invite.room,
+   epoch:sessionEpoch,revision:sessionRevision,retired:[...retired].slice(-30)}));}catch{}
+ }
+ function restoreCursor(){
+  try{
+   const saved=JSON.parse(storage?.getItem(cursorKey)??'null');
+   if(saved?.endpoint!==invite.endpoint||saved.room!==invite.room)return;
+   sessionEpoch=saved.epoch;
+   sessionRevision=saved.revision;
+   for(const epoch of saved.retired)retired.add(epoch);
+  }catch{}
+ }
+
+ const blank=(status='Autonome')=>({connected:false,gm:false,status,targets:[],group:[],session:null,turnKey:null,initiative:null,delivery:null});
  let view=blank();
  const publish=()=>change({...view});
  const note=status=>{view.status=String(status).slice(0,200);publish();};
@@ -39,11 +55,11 @@ export function tableClient({store,portrait='',storage,Socket=WebSocket,change=(
   if(m.type==='error'){disconnect();note(m.message||'Invitation refusée.');return;}
   if(m.type==='welcome'){
    if(m.room!==invite.room||m.protocolVersion!==1||!m.capabilities?.includes('table-free-v5')||m.payload?.sessionMode!=='table-free'){disconnect();note('Salle Table Libre V5 requise.');return;}
-   view.connected=true;attempt=0;last='';sync();note('Table Libre · en attente du MJ');return;
+   view.connected=true;awaitingSession=true;attempt=0;last='';sync();note('Table Libre · en attente du MJ');return;
   }
   if(m.type==='session-mode'&&m.payload?.mode!=='table-free'){disconnect();note('La salle a quitté le Mode Table Libre.');return;}
   if(!view.connected)return;
-  if(m.type==='table-presence'){view.gm=m.payload?.gmOnline===true;note(view.gm?'Table Libre · MJ connecté':'Table Libre · MJ hors ligne');return;}
+  if(m.type==='table-presence'){view.gm=m.payload?.gmOnline===true;if(!view.gm){view.turnKey=null;awaitingSession=true;}note(view.gm?'Table Libre · MJ connecté':'Table Libre · MJ hors ligne');return;}
   if(m.type==='ack'&&view.delivery?.id===m.id){view.delivery={...view.delivery,text:'Reçu par le serveur · validation MJ distincte'};publish();return;}
   if(m.type!=='command'||m.room!==invite.room||m.characterId!==id)return;
   const e=m.event;
@@ -55,29 +71,40 @@ export function tableClient({store,portrait='',storage,Socket=WebSocket,change=(
    }else ack(e.id,'stale');
    return;
   }
-  if(e.type==='target:clear'){view.targets=[];publish();}
-  if(['state:sync','targets:set','message:gm','turn:grant','turn:close'].includes(e.type)){
+  if(e.type==='target:clear'&&!Number.isSafeInteger(p.groupRevision??p.syncRevision)){ack(e.id,'stale');return;}
+  if(['state:sync','targets:set','message:gm','turn:grant','turn:close','target:clear'].includes(e.type)){
    const currentEpoch=p.syncEpoch??p.session?.syncEpoch;
    if(retired.has(currentEpoch)){ack(e.id,'stale');return;}
    if(currentEpoch!==undefined&&currentEpoch!==sessionEpoch){
-    if(sessionEpoch!==null)retired.add(sessionEpoch);sessionEpoch=currentEpoch;targetRevision=-1;sessionRevision=-1;view.turnKey=null;view.session=null;view.targets=[];
+    if(sessionEpoch!==null)retired.add(sessionEpoch);sessionEpoch=currentEpoch;targetRevision=-1;sessionRevision=-1;awaitingSession=true;view.turnKey=null;view.session=null;view.targets=[];view.group=[];
    }
    const gr=p.groupRevision??p.syncRevision;
    if(Number.isSafeInteger(gr)&&gr>=targetRevision){
+    if(Array.isArray(p.conditionActors)){
+     view.group=p.conditionActors.filter(t=>t?.id&&t?.name&&t.kind!=='enemy').slice(0,100);
+    }
     const rows=[...(Array.isArray(p.targets)?p.targets:[]),...(Array.isArray(p.conditionActors)?p.conditionActors:[])];
-    if(rows.length||p.targets||p.conditionActors){
-     view.targets=[...new Map(rows.filter(t=>t?.id&&t?.name&&t.companionId!==id)
-      .map(t=>[String(t.id),{id:String(t.id).slice(0,100),name:String(t.name).slice(0,100)}])).values()].slice(0,100);targetRevision=gr;
+    if(p.targets||p.conditionActors||e.type==='target:clear'){
+     view.targets=e.type==='target:clear'?[]:[...new Map(rows.filter(t=>t?.id&&t?.name&&t.companionId!==id)
+      .map(t=>[String(t.id),{id:String(t.id).slice(0,100),name:String(t.name).slice(0,100)}])).values()].slice(0,100);
+     targetRevision=gr;
     }
    }
    const sr=p.session?.sessionRevision??p.syncRevision;
-   if(p.session&&Number.isSafeInteger(sr)&&sr>=sessionRevision){
-    sessionRevision=sr;const s=p.session;view.session={phase:s.phase,name:String(s.activeName??''),round:s.round};
+   if(p.session&&Number.isSafeInteger(sr)&&(sr>sessionRevision||(awaitingSession&&sr===sessionRevision))){
+    awaitingSession=false;sessionRevision=sr;saveCursor();
+    const s=p.session, {combatId,activeParticipantId:participantId,turnStartRevision}=s;
+    view.session={phase:s.phase,name:String(s.activeName??''),round:s.round};
     if(s.phase==='fight'&&view.initiative){ack(view.initiative.command,'initiative-closed-by-gm');view.initiative=null;}
     view.turnKey=null;
-    if(s.phase==='fight'&&!s.markerOnly&&s.activeCharacterId===id&&s.combatId&&s.activeParticipantId&&Number.isSafeInteger(s.turnStartRevision)&&s.turnStartRevision>=0){
-     view.turnKey=JSON.stringify([invite.endpoint,invite.room,s.combatId,s.activeParticipantId,s.turnStartRevision]);
-     store.run('start-turn',{key:view.turnKey});
+    if(s.phase==='fight'&&!s.markerOnly&&s.activeCharacterId===id&&combatId&&participantId&&Number.isSafeInteger(turnStartRevision)&&turnStartRevision>=0){
+     const scope=JSON.stringify([invite.endpoint,invite.room,combatId,participantId]);
+     if((store.getState().tableTurns[scope]??-1)<=turnStartRevision){
+      const key=JSON.stringify([invite.endpoint,invite.room,combatId,participantId,turnStartRevision]);
+      store.run('start-turn',{key,scope,turnStartRevision});
+      view.turnKey=key;
+      view.session={...view.session,combatId,participantId,turnStartRevision};
+     }
     }
    }
    if(p.text)view.status=String(p.text).slice(0,200);publish();
@@ -92,18 +119,18 @@ export function tableClient({store,portrait='',storage,Socket=WebSocket,change=(
   socket.onerror=()=>{if(g===generation)note('Connexion indisponible · jeu local possible');};
   socket.onclose=event=>{
    if(g!==generation)return;
-   view.connected=false;view.gm=false;view.turnKey=null;view.targets=[];view.initiative=null;
+   view.connected=false;view.gm=false;view.turnKey=null;view.targets=[];view.group=[];view.initiative=null;
    if(event.code>=4000){disconnect();note('Session fermée · vérifie ton invitation.');return;}
    if(view.delivery)view.delivery.text='Livraison incertaine · confirme oralement avec le MJ';
    note('Hors ligne · reconnexion automatique');timer=schedule(open,Math.min(30000,1000*2**Math.min(attempt++,5)));
   };
  }
  function connect(raw){
-  const next=parseInvite(raw);disconnect();invite=next;epoch=crypto.randomUUID();sessionRevision=-1;targetRevision=-1;sessionEpoch=null;retired.clear();
+  const next=parseInvite(raw);disconnect();invite=next;epoch=crypto.randomUUID();sessionRevision=-1;targetRevision=-1;sessionEpoch=null;retired.clear();awaitingSession=true;restoreCursor();
   try{storage?.setItem(inviteKey,raw);}catch{}note('Connexion à RPG Connect…');open();
  }
- function event(type,payload){
-  const event={id:crypto.randomUUID(),type,characterId:id,timestamp:new Date().toISOString(),payload};
+ function event(type,payload,metadata={}){
+  const event={id:crypto.randomUUID(),type,characterId:id,timestamp:new Date().toISOString(),payload,...metadata};
   if(!send({type:'event',event})){note('Envoi incertain · confirme oralement avec le MJ.');return false;}
   view.delivery={id:event.id,text:'Envoyé · confirmation en attente'};publish();return true;
  }
@@ -112,13 +139,14 @@ export function tableClient({store,portrait='',storage,Socket=WebSocket,change=(
   if(!request||!view.connected||!view.gm)throw Error('Demande d’initiative ou MJ indisponible.');
   const result=store.run('roll',{kind:'initiative',name:'Initiative',mode,manual,requestId:request.request}).result;
   view.initiative=null;
-  const sent=event('initiative:rolled',{requestId:request.request,dice:result.roll.dice,chosen:result.roll.natural,bonus:0,total:result.total,mode});
+  const sent=event('initiative:rolled',{requestId:request.request,total:result.total});
   ack(request.command,sent?'initiative-submitted':'manual-resolution');return result;
  }
  function end(){
   if(!view.connected||!view.gm||!view.turnKey)throw Error('Le MJ doit ouvrir le tour partagé ou confirme la fin à la table.');
   const key=view.turnKey, result=store.run('end-turn',{key});
-  if(!result.replay)event('turn:end-request',{turn:result.state.turn,actionId:crypto.randomUUID()});
+  const {combatId,participantId,turnStartRevision}=view.session;
+  if(!result.replay)event('turn:end-request',{participantId,turnStartRevision,actionId:crypto.randomUUID()},{combatId});
   return result;
  }
  store.subscribe(sync);
