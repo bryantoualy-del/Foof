@@ -96,3 +96,26 @@
 .save-choice span{display:grid;place-items:center;min-height:44px;padding:4px 9px;border:1px solid #765991;border-radius:8px}
 .save-choice input:checked+span{background:#543973;color:#fff4fb;border-color:#c09deb}
 .save-choice input:focus-visible+span{outline:2px solid #c9acf9;outline-offset:2px}
+
+[data-rpg-economy-glow=action]{--rpg-economy-glow:#f5c542}
+[data-rpg-economy-glow=bonus]{--rpg-economy-glow:#22d3ee}
+[data-rpg-economy-glow=reaction]{--rpg-economy-glow:#b58aff}
+[data-rpg-economy-glow=concentration]{--rpg-economy-glow:#10b981}
+#cc-turnbar-standard{grid-template-columns:repeat(5,minmax(0,1fr))}
+#cc-turnbar-standard .turn-resource{text-align:center}
+#cc-turnbar-standard .is-used{opacity:.55;filter:saturate(.6)}
+#cc-turnbar-standard [data-rpg-economy-glow],.action[data-rpg-economy-glow]{
+ border-color:var(--rpg-economy-glow);
+ background:linear-gradient(145deg,color-mix(in srgb,var(--rpg-economy-glow) 12%,#1a171d),#151419);
+ box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--rpg-economy-glow) 30%,transparent),0 0 11px color-mix(in srgb,var(--rpg-economy-glow) 30%,transparent);
+}
+.action[data-rpg-economy-glow] .action-cost{color:var(--rpg-economy-glow)}
+.combat-roll-mode{display:flex;justify-content:flex-end;margin-bottom:7px}
+.glyph img{width:85%;height:85%;object-fit:contain}
+.spell-fx{position:fixed;inset:0;width:100%;height:100%;z-index:4;pointer-events:none}
+.social-controls,.social-modebar,.social-switch{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}
+.social-controls button[aria-pressed=true]{border-color:#b690db;color:#f5d399;background:#403052}
+.social-rolls{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:7px;margin:12px 0}
+.social-rolls button{display:flex;justify-content:space-between;text-align:left;gap:8px}
+.social-rolls b{color:#f5d399}
+@media(max-width:590px){#cc-turnbar-standard{grid-template-columns:repeat(3,minmax(0,1fr))}}

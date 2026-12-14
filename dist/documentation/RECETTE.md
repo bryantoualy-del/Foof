@@ -13,12 +13,11 @@ Références de départ sur `main` · Foof `ff1668d`, Kobe `dafe92b`, Samoth `3a
 | Cache PWA | Installation locale et remplacement de l’ancien cache dans Chromium et WebKit avec une URL sous `/Foof/dist/`. La migration conserve les PV et les notes V1 et charge le composant corrigé hors ligne. |
 | GitHub Pages | La version publique de départ sert encore le composant tronqué sous `/Foof/dist/`. Le chargement de la version corrigée sur le site public reste à confirmer après publication. |
 
-## Parcours rapides
+## Parcours Table Libre · v1.2
 
-- **Attaque avec cible active** · une pression sur Trait de feu lance le d20, une pression sur Raté, Touché ou Critique confirme. Le total, le détail du d20 et la cible sont dans le même dialogue. Sans cible active, Foof utilise « Cible annoncée » et laisse la cible modifiable dans ce dialogue, sans relancer le d20.
-- **Sort de zone** · Boule de feu et Mains brûlantes proposent le niveau et les compteurs d’échecs, de réussites et d’immunités dans le même dialogue. Le détail par cible permet de préciser les noms et les défenses.
-- **Dés physiques** · le bouton Jet à côté de la cible permet de préparer le d20, le mode de jet ou le bâton à deux mains. L’option s’applique au prochain jet d’attaque.
-- Chromium tactile à 1180 × 820 · sélection directe d’une cible connue, verdict direct après reprise du jet, annulation, changement de cible sans nouveau d20, trois compteurs de Boule de feu, cibles nommées, Fouet surclassé, Piqûre et maintien du Regard.
+- Le joueur et le MJ désignent les cibles oralement. Trait de feu et Bâton demandent le verdict après le d20. Boule de feu, Mains brûlantes et les sorts surclassables à plusieurs cibles demandent les nombres d’échecs, de réussites et d’immunités. Sommeil demande uniquement les PV et immunités utiles à sa résolution. Le MJ suit les restrictions par créature du Regard hypnotique et du Charme instinctif.
+- Social reprend le moteur 3D de Kobe. Compétences, caractéristiques et sauvegardes utilisent les modificateurs de Foof, avec avantage, désavantage et dés physiques. Les préférences Ciné, Rapide, Off, Son et Vibration sont propres à Foof.
+- Action en or, action bonus en cyan, réaction en violet et concentration en vert. Déplacement neutre. Les FX de fumée et d’illusion suivent le ruban, puis la carte de résultat. La réduction des animations présente immédiatement le résultat.
 
 ## Captures à 1180 × 820
 

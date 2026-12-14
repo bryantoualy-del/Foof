@@ -183,3 +183,13 @@ test('Une sauvegarde V1 récupère les valeurs des nouveaux champs',()=>{
  assert.equal(restored.pendingAttack,null);
  assert.deepEqual(restored.tableTurns,{});
 });
+
+test('Les dés physiques sociaux respectent avantage et désavantage sans relancer',()=>{
+ const advantage=transition(initial(),'roll',{kind:'test',name:'Tromperie',bonus:5,mode:'adv',dice:[4,17]},()=>assert.fail('dé relancé'));
+ assert.deepEqual(advantage.result.roll,{natural:17,dice:[4,17]});
+ assert.equal(advantage.result.total,22);
+ const disadvantage=transition(initial(),'roll',{kind:'save',name:'Dextérité',mode:'dis',dice:[4,17]});
+ assert.equal(disadvantage.result.total,4);
+ assert.throws(()=>transition(initial(),'roll',{kind:'test',mode:'adv',dice:[4]}),/chaque dé/);
+ assert.throws(()=>transition(initial(),'roll',{kind:'test',mode:'normal',dice:[21]}),/entre 1 et 20/);
+});

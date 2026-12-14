@@ -56,7 +56,7 @@ function effect(s,id,target,name,extra={}){
  const row={key:crypto.randomUUID(),id,target,name,...extra};s.effects.push(row);return row;
 }
 export const attackRoll=(s,mode,manual)=>d20(adjustMode(s,mode??s.style,'attack'),manual);
-function adjustMode(s,mode,type){return mode!=='manual'&&(s.exhaustion>=3||type==='test'&&s.exhaustion>=1)?(mode==='adv'?'normal':'dis'):mode;}
+export function adjustMode(s,mode,type){return mode!=='manual'&&(s.exhaustion>=3||type==='test'&&s.exhaustion>=1)?(mode==='adv'?'normal':'dis'):mode;}
 function logged(s,title,summary,fx='',marks=[]){return {title,summary,fx,marks};}
 function timeBudget(duration){
  return {'1 min':60,'1 h':3600,'8 h':28800,'Jusqu’à 1 h':3600}[duration]??0;
@@ -298,10 +298,14 @@ function apply(s,type,p,rng){
  case 'statuses':s.statuses=[...new Set(p.values.filter(x=>statusList.includes(x)))];require(whole(p.exhaustion,0,6),'Épuisement invalide.');s.exhaustion=p.exhaustion;if(s.exhaustion>=6){s.hp=0;s.death.fail=3;}loseConcentrationForState(s);return logged(s,'États',s.statuses.join(', ')||'Aucun');
  case 'roll':{
   const bonus=Number(p.bonus??0);require(whole(bonus,-20,20),'Modificateur invalide.');
-  const r=d20(adjustMode(s,p.mode??s.style,p.kind),p.manual,rng), result=r.natural+bonus;
+  const mode=adjustMode(s,p.mode??s.style,p.kind);
+  if(p.dice!==undefined)require(Array.isArray(p.dice)&&p.dice.length===(mode==='adv'||mode==='dis'?2:1)&&p.dice.every(n=>whole(n,1,20)),
+   'Saisis un résultat de d20 entre 1 et 20 pour chaque dé.');
+  let index=0;
+  const r=d20(mode,p.manual,p.dice?()=>p.dice[index++]:rng), result=r.natural+bonus;
   if(p.useInspiration){require(s.inspiration,'Inspiration indisponible.');s.inspiration=false;}
   if(p.kind==='initiative'){s.initiative=result;if(p.requestId){require(!s.initiativeKeys.includes(p.requestId),'Initiative déjà envoyée.');s.initiativeKeys=[...s.initiativeKeys,p.requestId].slice(-50);}}
-  return {...logged(s,label(p.name)||'Jet',`${result} · d20 [${r.dice.join(', ')}] ${mod(bonus)}`),roll:r,total:result};
+  return {...logged(s,label(p.name)||'Jet',`${result} · d20 [${r.dice.join(', ')}] ${mod(bonus)}`),roll:r,total:result,mode,bonus};
  }
  case 'concentration':{
   const c=s.checks.find(x=>x.id===p.id);require(c&&s.concentration?.instance===c.instance,'Sauvegarde de concentration expirée.');

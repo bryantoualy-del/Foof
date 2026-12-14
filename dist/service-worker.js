@@ -1,8 +1,35 @@
 const scope=new URL(self.registration.scope);
 const cachePrefix='foof-observatoire:'+scope.pathname+':';
-const CACHE=cachePrefix+'v1.1.2';
+const CACHE=cachePrefix+'v1.2.0';
 const indexURL=new URL('index.html',scope);
 const SHELL=[
+ "./assets/sorts/absorption.svg",
+ "./assets/sorts/amis.svg",
+ "./assets/sorts/armure.svg",
+ "./assets/sorts/banni.svg",
+ "./assets/sorts/bouclier.webp",
+ "./assets/sorts/boule.svg",
+ "./assets/sorts/charme.svg",
+ "./assets/sorts/contre.webp",
+ "./assets/sorts/fouet.svg",
+ "./assets/sorts/immo.svg",
+ "./assets/sorts/instinct.svg",
+ "./assets/sorts/main.webp",
+ "./assets/sorts/mains.webp",
+ "./assets/sorts/monstre.svg",
+ "./assets/sorts/piqure.svg",
+ "./assets/sorts/presti.svg",
+ "./assets/sorts/regard.svg",
+ "./assets/sorts/sommeil.svg",
+ "./assets/sorts/suggestion.svg",
+ "./assets/sorts/tele.svg",
+ "./assets/sorts/trait.svg",
+ "./dice/THREE-LICENSE.txt",
+ "./dice/dice-engine.js",
+ "./dice/social-dice.css",
+ "./dice/social-dice.js",
+ "./dice/three.min.js",
+ "./spell-fx.js",
  "./",
  "./app.js",
  "./catalogue.js",

@@ -1,0 +1,45 @@
+/* Pik Dice Engine V2 — cinematic Three.js d20 */
+#ccDiceOverlay{position:fixed;inset:0;z-index:9999;display:none;background:radial-gradient(circle at 50% 45%,var(--cc-dice-aura,rgba(112,82,160,.24)),transparent 34rem),rgba(2,7,5,.88);backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px);overflow:hidden}
+#ccDiceOverlay.open{display:block;animation:ccV2Fade .18s ease-out}
+.cc-dice-scene{position:relative;width:100%;height:100%;min-height:100dvh;overflow:hidden;touch-action:manipulation}
+.cc-dice-canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.cc-dice-fallback{display:none;position:absolute;left:50%;top:47%;width:clamp(130px,30vw,190px);aspect-ratio:1;transform:translate(-50%,-50%);place-items:center;clip-path:polygon(50% 0,86% 14%,100% 50%,84% 86%,50% 100%,16% 86%,0 50%,14% 14%);background:conic-gradient(from 18deg,var(--cc-dice-highlight,#E5B963),var(--cc-dice-primary,#872F35) 16%,var(--cc-dice-secondary,#B86637) 30%,var(--cc-dice-highlight,#E5B963) 48%,var(--cc-dice-primary,#872F35) 68%,var(--cc-dice-secondary,#B86637) 84%,var(--cc-dice-highlight,#E5B963));box-shadow:inset 0 0 26px #0009}
+.cc-dice-fallback::before{content:"";position:absolute;inset:10px;clip-path:polygon(50% 0,100% 78%,0 78%);background:linear-gradient(145deg,#ffffff32,transparent 50%,#0008);border:2px solid #ffffff55}
+.cc-dice-fallback span{position:relative;z-index:1;font:900 clamp(3rem,10vw,5rem) Georgia,serif;color:#fff;text-shadow:0 2px 8px #000,0 0 16px var(--cc-dice-glow,#a47cdc70)}
+#ccDiceOverlay.fallback .cc-dice-canvas{display:none}
+#ccDiceOverlay.fallback .cc-dice-fallback{display:grid;animation:ccFallbackRoll 1.6s cubic-bezier(.2,.7,.2,1) both}
+#ccDiceOverlay.fallback.reveal .cc-dice-fallback{animation:none;transform:translate(-50%,-50%) scale(1.08)}
+@keyframes ccFallbackRoll{0%{transform:translate(-50%,-160%) rotate(-480deg) scale(.4);filter:blur(5px)}74%{transform:translate(-50%,-43%) rotate(20deg) scale(1.14);filter:none}100%{transform:translate(-50%,-50%) rotate(0) scale(1)}}
+.cc-dice-vignette{position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 50% 48%,transparent 18%,rgba(0,0,0,.18) 50%,rgba(0,0,0,.68) 100%)}
+.cc-dice-title{position:absolute;top:max(28px,calc(env(safe-area-inset-top) + 18px));left:12%;right:12%;text-align:center;text-transform:uppercase;letter-spacing:.2em;font-weight:950;font-size:clamp(.72rem,2vw,.92rem);color:var(--cc-dice-text,#eee8f4);text-shadow:0 3px 24px #000;pointer-events:none}
+.cc-dice-title small{display:block;margin-top:8px;letter-spacing:.08em;text-transform:none;color:var(--cc-dice-highlight,#c5ace5);font-weight:800}
+.cc-dice-status{position:absolute;top:17%;left:10%;right:10%;text-align:center;color:var(--cc-dice-highlight,#c5ace5);font-weight:800;letter-spacing:.12em;text-transform:uppercase;font-size:.7rem;opacity:.9;pointer-events:none}
+.cc-dice-result{position:absolute;left:7%;right:7%;bottom:max(34px,calc(env(safe-area-inset-bottom) + 24px));text-align:center;opacity:0;transform:translateY(18px) scale(.965);transition:.36s cubic-bezier(.18,.82,.24,1);pointer-events:none}
+.cc-dice-result.show{opacity:1;transform:none}
+.cc-dice-verdict{font-size:.72rem;font-weight:950;letter-spacing:.18em;text-transform:uppercase;color:var(--cc-dice-highlight,#c5ace5);margin-bottom:4px}
+.cc-dice-total{font:950 clamp(2.7rem,10vw,5.2rem) Georgia,serif;color:#fff;text-shadow:0 0 36px var(--cc-dice-glow,#a47cdc70),0 4px 18px #000}
+.cc-dice-detail{margin-top:2px;color:var(--cc-dice-text,#eee8f4);font-size:clamp(.82rem,2vw,1rem);font-weight:700}
+.cc-dice-hint{margin-top:10px;color:var(--cc-dice-highlight,#c5ace5);font-size:.67rem;letter-spacing:.13em;text-transform:uppercase}
+.cc-dice-queue{position:absolute;right:max(14px,env(safe-area-inset-right));top:max(14px,env(safe-area-inset-top));border:1px solid var(--cc-dice-border,#72558b);background:#101018dd;color:var(--cc-dice-text,#eee8f4);border-radius:999px;padding:6px 9px;font-size:.68rem;font-weight:900;opacity:0;transition:.2s}
+.cc-dice-queue.show{opacity:1}
+#ccDiceOverlay.nat20{background:radial-gradient(circle at 50% 46%,rgba(240,202,104,.26),transparent 35rem),rgba(3,8,5,.9)}
+#ccDiceOverlay.nat20 .cc-dice-verdict{color:#ffe5a0}
+#ccDiceOverlay.nat20 .cc-dice-total{text-shadow:0 0 48px #ffd66caa,0 4px 18px #000;color:#fff8dd}
+#ccDiceOverlay.nat1{background:radial-gradient(circle at 50% 46%,rgba(172,43,55,.25),transparent 35rem),rgba(8,2,3,.91)}
+#ccDiceOverlay.nat1 .cc-dice-verdict{color:#ff969f}
+#ccDiceOverlay.nat1 .cc-dice-total{text-shadow:0 0 44px #ef4e5f88,0 4px 18px #000;color:#ffe8ea}
+#ccDiceOverlay.impact .cc-dice-scene{animation:ccV2Impact .16s ease-out}
+#ccDiceOverlay.nat20.reveal .cc-dice-scene:after,#ccDiceOverlay.nat1.reveal .cc-dice-scene:after{content:"";position:absolute;inset:-20%;pointer-events:none;opacity:0;border-radius:50%;animation:ccV2Burst .75s ease-out}
+#ccDiceOverlay.nat20.reveal .cc-dice-scene:after{background:radial-gradient(circle,rgba(255,233,160,.34),transparent 45%)}
+#ccDiceOverlay.nat1.reveal .cc-dice-scene:after{background:radial-gradient(circle,rgba(239,78,95,.25),transparent 42%)}
+@keyframes ccV2Fade{from{opacity:0}to{opacity:1}}
+@keyframes ccV2Impact{0%{transform:translate(0,0)}35%{transform:translate(1px,2px)}70%{transform:translate(-1px,-1px)}100%{transform:none}}
+@keyframes ccV2Burst{0%{opacity:.8;transform:scale(.45)}100%{opacity:0;transform:scale(1.2)}}
+.social-dice-settings{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;margin-top:7px}
+.social-dice-settings button{min-height:30px!important;padding:4px 8px!important;font-size:.69rem!important}
+.social-dice-settings .dice-setting-on{border-color:var(--cc-dice-highlight,#c5ace5)!important;background:var(--cc-dice-panel,#342341)!important;box-shadow:inset 0 0 14px var(--cc-dice-highlight,#c5ace5)22!important}
+.social-dice-settings .dice-setting-muted{opacity:.58}
+@media(max-width:767px){.social-dice-settings{justify-content:flex-start}.cc-dice-status{top:15%}.cc-dice-title{left:5%;right:5%}}
+@media(prefers-reduced-motion:reduce){#ccDiceOverlay.open,#ccDiceOverlay.impact .cc-dice-scene,#ccDiceOverlay.reveal .cc-dice-scene:after,#ccDiceOverlay.fallback .cc-dice-fallback{animation-duration:.01ms!important}.cc-dice-result{transition:none}}
+
+.cc-dice-settings{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0 11px}.cc-dice-settings button{min-height:34px;padding:5px 8px;border:1px solid var(--cc-dice-border,#72558b);border-radius:8px;background:#15161d;color:var(--cc-dice-text,#eee8f4);font:700 11px system-ui,sans-serif;cursor:pointer}.cc-dice-settings button.active{background:var(--cc-dice-panel,#342341);box-shadow:inset 0 0 12px var(--cc-dice-glow,#a47cdc70)}.cc-dice-settings button.muted{opacity:.52}
