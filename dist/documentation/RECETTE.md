@@ -13,11 +13,11 @@ Références de départ sur `main` · Foof `ff1668d`, Kobe `dafe92b`, Samoth `3a
 | Cache PWA | Installation locale et remplacement de l’ancien cache dans Chromium et WebKit avec une URL sous `/Foof/dist/`. La migration conserve les PV et les notes V1 et charge le composant corrigé hors ligne. |
 | GitHub Pages | La version publique de départ sert encore le composant tronqué sous `/Foof/dist/`. Le chargement de la version corrigée sur le site public reste à confirmer après publication. |
 
-## Parcours Table Libre · v1.2
+## Parcours Table Libre · v1.2.1
 
-- Le joueur et le MJ désignent les cibles oralement. Trait de feu et Bâton demandent le verdict après le d20. Boule de feu, Mains brûlantes et les sorts surclassables à plusieurs cibles demandent les nombres d’échecs, de réussites et d’immunités. Sommeil demande uniquement les PV et immunités utiles à sa résolution. Le MJ suit les restrictions par créature du Regard hypnotique et du Charme instinctif.
+- Le joueur et le MJ désignent les cibles oralement. Trait de feu et Bâton demandent le verdict après le d20. Pour une créature, Échec ou Réussite déclenche directement la résolution. Pour un groupe, Plusieurs créatures ouvre la saisie des échecs, réussites et immunités. Sommeil demande uniquement les PV et immunités utiles à sa résolution. Le MJ suit les restrictions par créature du Regard hypnotique et du Charme instinctif.
 - Social reprend le moteur 3D de Kobe. Compétences, caractéristiques et sauvegardes utilisent les modificateurs de Foof, avec avantage, désavantage et dés physiques. Les préférences Ciné, Rapide, Off, Son et Vibration sont propres à Foof.
-- Action en or, action bonus en cyan, réaction en violet et concentration en vert. Déplacement neutre. Les FX de fumée et d’illusion suivent le ruban, puis la carte de résultat. La réduction des animations présente immédiatement le résultat.
+- Action en or, action bonus en cyan, réaction en violet et concentration en vert. Déplacement neutre. Le shader WebGL de Kobe et la fumée de Foof suivent le ruban, puis la carte de résultat. La réduction des animations présente immédiatement le résultat.
 
 ## Captures à 1180 × 820
 

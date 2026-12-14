@@ -119,3 +119,13 @@
 .social-rolls button{display:flex;justify-content:space-between;text-align:left;gap:8px}
 .social-rolls b{color:#f5d399}
 @media(max-width:590px){#cc-turnbar-standard{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+.form-error:empty{display:none}
+.spell-fx-shade{
+ position:fixed;inset:0;pointer-events:none;z-index:3;
+ background:radial-gradient(ellipse at 51% 47%,#54266733 10%,#160b2077 57%,#0b0611bf);
+ animation:foof-arcane-shade 1.65s both;
+}
+.spell-fx-premium{mix-blend-mode:screen}
+.spell-fx-ambient{z-index:3;opacity:.65}
+@keyframes foof-arcane-shade{0%,100%{opacity:0}20%{opacity:.9}55%{opacity:.7}}

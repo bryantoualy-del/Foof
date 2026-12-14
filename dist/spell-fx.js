@@ -1,3 +1,5 @@
+import {playPremiumFX} from './premium-fx.js';
+
 const ember=['trait','boule','mains'];
 const ward=['bouclier','absorption','armure','contre'];
 const gaze=['regard','maintien','piqure','instinct','charme','monstre','suggestion','amis','sommeil'];
@@ -19,9 +21,9 @@ function smokeTexture(color){
  return sprite;
 }
 
-export function playSpellFX(id,onEnd){
+function playSmoke(id,onEnd,ambient=false){
  const layer=document.createElement('canvas');
- layer.className='spell-fx';
+ layer.className=ambient?'spell-fx spell-fx-ambient':'spell-fx';
  layer.setAttribute('aria-hidden','true');
  const ctx=layer.getContext('2d');
  if(!ctx){queueMicrotask(onEnd);return {stop(){}};}
@@ -34,14 +36,14 @@ export function playSpellFX(id,onEnd){
  const {width,height}=bounds;
  const scale=Math.min(width,height)/520;
  const x=width*.51, y=height*.44;
- const fire=ember.includes(id), barrier=ward.includes(id), eye=gaze.includes(id);
- const bolt=id==='trait', duration=bolt?720:960;
+ const fire=ember.includes(id)||id==='trait-critique', barrier=ward.includes(id), eye=gaze.includes(id);
+ const bolt=id==='trait'||id==='trait-critique', duration=bolt?1040:1280;
  const light=fire?'255,175,84':barrier?'181,137,255':'207,122,250';
  const smoke=smokeTexture(fire?'103,52,119':'88,51,116');
  const mist=smokeTexture(fire?'238,101,63':'183,116,209');
- const particles=Array.from({length:64},(_,i)=>({
-  angle:between(0,Math.PI*2),wind:between(-1,1),reach:between(65,250)*scale,
-  size:between(24,105)*scale,spin:between(-1.6,1.6),life:between(.63,1),delay:i%5*.035,
+ const particles=Array.from({length:87},(_,i)=>({
+  angle:between(0,Math.PI*2),wind:between(-1,1),reach:between(72,320)*scale,
+  size:between(35,145)*scale,spin:between(-1.6,1.6),life:between(.63,1),delay:i%5*.035,
   spark:i%3===0,
  }));
  let frame=0,ended=false;
@@ -125,4 +127,18 @@ export function playSpellFX(id,onEnd){
  }
  frame=requestAnimationFrame(draw);
  return {stop};
+}
+
+
+export function playSpellFX(id,onEnd){
+ const shade=document.createElement('div');
+ shade.className='spell-fx-shade';
+ shade.setAttribute('aria-hidden','true');
+ document.body.append(shade);
+ let atmosphere;
+ const done=()=>{shade.remove();atmosphere?.stop();onEnd();};
+ const premium=playPremiumFX(id,done);
+ if(premium)atmosphere=playSmoke(id,()=>{},true);
+ const fx=premium??playSmoke(id,done);
+ return {stop(){shade.remove();atmosphere?.stop();fx.stop();}};
 }

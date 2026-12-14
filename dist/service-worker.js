@@ -1,6 +1,6 @@
 const scope=new URL(self.registration.scope);
 const cachePrefix='foof-observatoire:'+scope.pathname+':';
-const CACHE=cachePrefix+'v1.2.0';
+const CACHE=cachePrefix+'v1.2.1';
 const indexURL=new URL('index.html',scope);
 const SHELL=[
  "./assets/sorts/absorption.svg",
@@ -30,6 +30,8 @@ const SHELL=[
  "./dice/social-dice.js",
  "./dice/three.min.js",
  "./spell-fx.js",
+ "./premium-fx.js",
+ "./premium-shader.js",
  "./",
  "./app.js",
  "./catalogue.js",

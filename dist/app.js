@@ -67,7 +67,7 @@ function showResult(result,banner='Résolution confirmée'){
 function message(title,summary){showResult({title,summary,marks:[]});}
 function go(type,payload,banner){
  const result=store.run(type,payload).result;
- const fx=result?.fx||(type==='cast'?payload.id:'');
+ const fx=result?.fx==='trait'&&result.verdict==='Critique'?'trait-critique':result?.fx||(type==='cast'?payload.id:'');
  showResult(fx?{...result,fx}:result,banner);
  return result;
 }
@@ -97,7 +97,6 @@ function stats(){
 function slots(){
  return `<section class="panel panel-body combat-slots"><div class="panel-head"><h2>Emplacements</h2></div><div class="slot-grid">${slotMax.slice(1).map((max,i)=>`<div class="slot"><small style="text-align:left">Niv. ${i+1}</small><div class="pips" aria-hidden="true">${Array.from({length:max},(_,j)=>`<i class="pip ${j>=state().slots[i+1]?'used':''}"></i>`).join('')}</div><small>${state().slots[i+1]}/${max}</small></div>`).join('')}</div></section>`;
 }
-const combatActions={fouet:['Fouet mental de Tasha','INT DD 16 · 3d6 psychique'],regard:['Regard hypnotique','SAG DD 16 · 1,5 m'],maintien:['Maintenir le regard','Action · prolonger'],tele:['Télékinésiste','FOR · Attraction ou répulsion'],trait:['Trait de feu','+8 · 2d10 feu'],piqure:['Piqûre mentale','INT DD 16 · 2d6 psychique'],boule:['Boule de feu','DEX DD 16 · 8d6 feu'],staff:['Bâton','+2 · 1d6 − 1 contondant'],bouclier:['Bouclier','+5 CA · Jusqu’au prochain tour'],contre:['Contresort','Interrompre une incantation'],instinct:['Charme instinctif','SAG DD 16 · Avant la touche'],absorption:['Absorption des éléments','Résistance · Sur dégâts élémentaires']};
 function cost(id){
  const spell=spellById[id];
  const time=techniques[id]?.time??spell?.time??'action';
@@ -111,10 +110,11 @@ function abilityReason(id){
   spell?.level&&!s.slots.slice(spell.level).some(Boolean)?'Aucun emplacement utilisable.':'');
 }
 function quick(id){
- const [title,subtitle]=combatActions[id], type=id==='staff'?'contondant':spellById[id]?.element;
+ const title=spellById[id]?.name??techniques[id]?.name??'Bâton', type=id==='staff'?'contondant':spellById[id]?.element;
  const reason=abilityReason(id), economy=techniques[id]?.time??spellById[id]?.time??'action';
  return `<button ${reason?'':`data-rpg-economy-glow="${economy}"`} class="action ${id==='regard'||id==='maintien'?'selected':''} ${reason?'unavailable':''}" data-cmd="ability" data-id="${id}">
- ${glyph(id,type)}<span><b>${title}</b><small>${subtitle}</small><small class="action-cost">${cost(id)}${reason?' · '+reason:''}</small></span></button>`;
+ ${glyph(id,type)}<span><b>${title}</b>${spellById[id]?.level?`<small class="action-cost">Niv. ${spellById[id].level}</small>`:''}
+ ${reason&&!economyReason(state(),economy)?`<small>${escape(reason)}</small>`:''}</span></button>`;
 }
 function turnbar(){
  const s=state(), able=!disabled(s);
@@ -130,7 +130,7 @@ function turnbar(){
  </section>`;
 }
 function combat(){
- const s=state(), n=view(), watch=s.gaze;
+ const s=state(), watch=s.gaze;
  const focus=[
   ...s.checks.map(c=>`<div class="tracked"><div><strong>Concentration · DD ${c.dc}</strong><small>${c.damage} dégâts confirmés · Constitution +1</small></div>${button('Faire le JdS','conc',c.id)}</div>`),
   ...(watch?[`<div class="tracked"><div><strong>Regard hypnotique · ${escape(watch.targetName)}</strong><small>1,5 m · fin du tour ${watch.endTurn} · maintien par une action</small></div>
@@ -139,14 +139,13 @@ function combat(){
   ${e.id==='piqure'?button('Jet −1d4','consume',e.key):button('Tour de la cible terminé','expire',e.key)}</div>`)
  ].join('');
  return `<div class="layout"><aside class="panel portrait" aria-label="Portrait de Foof Houn"><div class="portrait-copy"><h2>L’Ermite<br>des Arcanes</h2><small>Humain · Loyal Neutre</small></div></aside><div class="center">
- <section class="panel panel-body"><div class="panel-head"><h2>Actions rapides</h2><small>${s.closed?'Tour terminé':n.turnKey?'Tour ouvert par le MJ':n.session?.name?escape(n.session.name):'Tour local'}</small></div>
- <div class="combat-roll-mode">${button('Jet · '+(choices.find(([id])=>id===(nextAttack.mode??s.style))?.[1]??'Normal'),'attack-options')}</div>
-
- ${s.pendingAttack?button('Reprendre le jet · '+escape(s.pendingAttack.target.name),'resume-attack','','pending-attack'):''}
+ <section class="panel panel-body"><div class="panel-head"><h2>Actions</h2>
+ ${button('Jet · '+(choices.find(([id])=>id===(nextAttack.mode??s.style))?.[1]??'Normal'),'attack-options')}</div>
+ ${s.pendingAttack?button('Reprendre le jet','resume-attack','','pending-attack'):''}
  <div class="action-grid">${[s.gaze?'maintien':'regard','trait','piqure','fouet','boule','staff'].map(quick).join('')}</div>
  <div class="bonus-row">${quick('tele')}</div>
  <div class="subactions">${['Esquive','Désengagement','Course','Aide'].map(n=>button(n,'basic',n,'')).join('')}${button('Autres','more','','')}</div></section>
- <section class="panel panel-body focus"><div class="panel-head"><h3>Effets suivis</h3>${button('Gérer les effets','effects')}</div>${focus||'<p class="detail-text">Aucun effet à résoudre.</p>'}</section></div><div class="side">${slots()}
+ <section class="panel panel-body focus"><div class="panel-head"><h3>Effets</h3>${button('Gérer','effects')}</div>${focus}</section></div><div class="side">${slots()}
  <section class="panel panel-body"><div class="panel-head"><h2>Réactions</h2></div><div class="reaction-list">${['bouclier','contre','instinct','absorption'].map(quick).join('')}</div></section></div></div>`;
 }
 function spellSummary(s){
@@ -218,7 +217,6 @@ function render(){
  if(draft!==undefined&&tab==='Notes')document.querySelector('#notes').value=draft;
  const records=document.querySelector('.records');if(records&&old!=null)records.scrollTop=old;
 }
-const verdicts=[['','À confirmer par le MJ'],['fail','Échec'],['pass','Réussite'],['immune','Immunité'],['roll','Lancer ici']];
 const localSaveFields=(i='')=>`<div class="data-grid" data-local-save hidden>${field('save-mod'+i,'Modificateur JdS','type="number" min="-20" max="20" value="0"')}${select('save-mode'+i,'Mode du JdS',choices.slice(0,3),'normal')}</div>`;
 const hitBanners={critical:'Critique confirmé',hit:'Touché confirmé',miss:'Raté confirmé'};
 function decideAttack(pending,verdict,target=pending.target){
@@ -273,10 +271,6 @@ function attackDialog(spell,opportunity=false){
  render();
  resumeAttack();
 }
-function rowChoices(name,options){
- return `<div class="save-choices" role="group" aria-label="Décision de sauvegarde">${options.map(([id,text])=>
- `<label class="save-choice"><input type="radio" name="${name}" value="${id}"><span>${text}</span></label>`).join('')}</div>`;
-}
 function sleepRow(index){
  return `<fieldset class="cast-target" data-index="${index}"><legend>Créature ${index+1}</legend>
  <div class="data-grid">${field('hp-'+index,'PV actuels','type="number" min="0" max="9999"')}${check('immune-'+index,'Immunisée')}</div></fieldset>`;
@@ -297,13 +291,15 @@ function resolvePiqure(spell){
 }
 const areaDamage=new Set(['boule','mains']);
 const counts=[['fail','Échecs'],['pass','Réussites'],['immune','Immunités']];
-function areaCounts(){
- return `<div class="target-counts" aria-label="Nombre de cibles">${counts.map(([id,label])=>
- `<div class="count-group">${field('count-'+id,label,'type="number" min="0" max="16" inputmode="numeric" value="0" required')}
- <div class="count-steps"><button type="button" class="quiet" data-cmd="count-down" data-id="${id}" aria-label="Retirer · ${label}">−</button>
- <button type="button" class="quiet" data-cmd="count-up" data-id="${id}" aria-label="Ajouter · ${label}">+</button></div></div>`).join('')}</div>
- <p data-target-total class="detail-text" aria-live="polite">0 cible</p>
-`;
+function saveDecision(area){
+ const primary=`<div class="hit-actions" data-save-quick>${submitChoice('Échec','verdict','fail','hit-yes')}${submitChoice('Réussite','verdict','pass','hit-no')}</div>`;
+ const countsForm=area?`<details class="cast-details" data-save-mixed><summary>Plusieurs créatures</summary>
+ <div class="target-counts">${counts.map(([id,label])=>field('count-'+id,label,'type="number" min="0" max="16" inputmode="numeric" placeholder="0"')).join('')}</div>
+ <div class="buttons">${submitChoice('Résoudre le groupe','verdict','group','primary')}</div></details>`:'';
+ return primary+countsForm+`<details class="cast-details"><summary>Autre décision</summary>
+ <div class="buttons">${submitChoice('Immunité','verdict','immune')}</div>
+ ${!area?`${check('local-save','Lancer ici')}${localSaveFields()}<div data-local-save hidden class="buttons">${submitChoice('Lancer la sauvegarde','verdict','roll')}</div>`:''}
+ </details>`;
 }
 function readCounts(f,maximum){
  const values=counts.map(([id])=>[id,numeric(f,'count-'+id)]);
@@ -319,12 +315,9 @@ function spellDialog(spell){
  const s=state(), l=spell.level, available=l?slotMax.flatMap((_,i)=>i>=l&&s.slots[i]>0?[[i,'Niveau '+i+' · '+s.slots[i]+' disponible(s)']]:[]):[];
  if(l&&(!available.length||!s.prepared.includes(spell.id)))throw Error(s.prepared.includes(spell.id)?'Aucun emplacement utilisable.':'Ce sort n’est pas préparé.');
  const area=areaDamage.has(spell.id)||spell.extraTarget&&available.some(([level])=>level>l);
- let body=`<details class="cast-details"><summary>Description du sort</summary><p class="summary">${spell.notes}</p></details>
- ${l?select('level','Emplacement',available,available[0][0]):''}`;
+ let body=`${l?select('level','Emplacement',available,available[0][0]):''}`;
  if(spell.kind==='save')body+=`<p class="spell-cost">JdS ${spell.ability} · DD ${identity.dc}</p>`;
  if(spell.concentration&&s.concentration)body+=check('replace','Remplacer la concentration sur '+escape(s.concentration.name));
- if(area)body+=areaCounts();
- else if(spell.kind==='save')body+=rowChoices('verdict',verdicts.slice(1))+localSaveFields();
  if(spell.id==='banni')body+=check('native','Originaire de ce plan',true);
  if(spell.kind==='pool')body+=`<div data-rows>${sleepRow(0)}</div><div class="buttons">${button('Retirer les derniers PV saisis','remove-target')}${button('+ Ajouter des PV','add-target')}</div>`;
  if(spell.kind==='armor')body+=check('eligible','Le bénéficiaire est consentant et sans armure.')+check('ally','Appliquer à un allié');
@@ -333,10 +326,11 @@ function spellDialog(spell){
  if(spell.kind==='counter')body+=`${field('enemyLevel','Niveau du sort adverse (0 à 9)','type="number" min="0" max="9" required')}${modeForm()}`;
  if(['suggestion','presti','amis'].includes(spell.id))body+=field('note','Effet déclaré à la table','maxlength="100"');
  if(spell.id==='main')body+=check('invisible','Rendre la main invisible');
+ if(spell.kind==='save')body+=saveDecision(area);
  open(spell.name,body,f=>{
   const castLevel=l?numeric(f,'level'):0;
   let targets=[];
-  if(area)targets=readCounts(f,spell.extraTarget?1+castLevel-l:16);
+  if(f.get('verdict')==='group')targets=readCounts(f,spell.extraTarget?1+castLevel-l:16);
   else if(spell.kind==='save'){
    const result=f.get('verdict');
    if(!result)throw Error('Indique la décision de sauvegarde.');
@@ -352,7 +346,7 @@ function spellDialog(spell){
   go('cast',{id:spell.id,level:castLevel,replace:f.has('replace'),eligible:f.has('eligible'),targets,
    element:f.get('element'),amount:f.get('amount'),enemyLevel:numeric(f,'enemyLevel'),mode:f.get('mode'),manual:numeric(f,'manual'),note:f.get('note'),invisible:f.has('invisible')},
    spell.kind==='save'?'Sauvegardes confirmées':spell.kind==='shield'?'Réaction confirmée':'Incantation confirmée');
- },'Lancer le sort');
+ },spell.kind==='save'?null:'Lancer le sort');
  extraForm=()=>{
   const rows=dialog.querySelector('[data-rows]');
   if(!rows)return;
@@ -506,13 +500,6 @@ function action(cmd,id){
  case 'cancel-attack':store.run('cancel-attack',{operation:id});dialog.close();break;
  case 'spell':active=id;render();break;
  case 'ability':ability(id);break;
- case 'count-up':case 'count-down':{
-  const field=dialog.querySelector(`[name="count-${id}"]`);
-  if(!field||field.disabled)break;
-  cmd==='count-up'?field.stepUp():field.stepDown();
-  field.dispatchEvent(new Event('input',{bubbles:true}));
-  break;
- }
  case 'add-target':extraForm?.();break;
  case 'remove-target':{
   const rows=dialog.querySelector('[data-rows]');
@@ -577,19 +564,17 @@ document.addEventListener('click',e=>{
 });
 dialog.addEventListener('change',e=>{
  const field=e.target;
- if(field.name==='verdict'||/^save-[0-9]+$/.test(field.name)){
-  const group=(field.closest('.cast-target')??dialog).querySelector('[data-local-save]');
-  if(group)group.hidden=field.value!=='roll';
+ if(field.name==='local-save'){
+  for(const node of dialog.querySelectorAll('[data-local-save]'))node.hidden=!field.checked;
  }
 });
-dialog.addEventListener('input',e=>{
- const name=e.target.name;
- if(!name?.startsWith('count-'))return;
- const total=[...dialog.querySelectorAll('[name^="count-"]')].reduce((sum,field)=>sum+Number(field.value),0);
- dialog.querySelector('[data-target-total]').textContent=total+' cible'+(total>1?'s':'');
-});
+dialog.addEventListener('toggle',e=>{
+ if(e.target.matches('[data-save-mixed]'))dialog.querySelector('[data-save-quick]').hidden=e.target.open;
+},true);
 dialog.addEventListener('keydown',e=>{
- if(e.key==='Enter'&&e.target.matches('input:not([type="radio"]):not([type="checkbox"])')&&dialog.querySelector('.hit-actions'))e.preventDefault();
+ if(e.key!=='Enter'||!e.target.matches('input:not([type="radio"]):not([type="checkbox"])')||!dialog.querySelector('.hit-actions'))return;
+ e.preventDefault();
+ if(e.target.name?.startsWith('count-'))e.target.form.requestSubmit(dialog.querySelector('[value="group"]'));
 });
 dialog.addEventListener('submit',async e=>{
  e.preventDefault();const handler=submitForm;if(!handler||submitting)return;
