@@ -1,4 +1,7 @@
-const CACHE='foof-observatoire-v1.1.1';
+const scope=new URL(self.registration.scope);
+const cachePrefix='foof-observatoire:'+scope.pathname+':';
+const CACHE=cachePrefix+'v1.1.2';
+const indexURL=new URL('index.html',scope);
 const SHELL=[
  "./",
  "./app.js",
@@ -57,13 +60,14 @@ self.addEventListener('install',event=>{
 });
 self.addEventListener('activate',event=>{
  event.waitUntil(caches.keys().then(keys=>Promise.all(
-  keys.filter(k=>k.startsWith('foof-observatoire-')&&k!==CACHE).map(k=>caches.delete(k))
+  keys.filter(k=>k.startsWith(cachePrefix)&&k!==CACHE).map(k=>caches.delete(k))
  )).then(()=>self.clients.claim()));
 });
 self.addEventListener('fetch',event=>{
  const request=event.request, url=new URL(request.url);
  if(request.method!=='GET'||url.origin!==location.origin)return;
- const path=request.mode==='navigate'?new URL('./index.html',self.registration.scope).href:url.href;
+ if(request.mode==='navigate'&&url.pathname!==scope.pathname&&url.pathname!==indexURL.pathname)return;
+ const path=request.mode==='navigate'?indexURL.href:url.href;
  if(!SHELL.some(entry=>new URL(entry,self.registration.scope).href===path))return;
  event.respondWith(caches.open(CACHE).then(cache=>cache.match(path)).then(cached=>cached??fetch(request)));
 });

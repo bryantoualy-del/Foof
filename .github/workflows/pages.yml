@@ -22,8 +22,13 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare Pages with legacy app path
+        run: |
+          mkdir -p "$RUNNER_TEMP/foof-pages"
+          cp -R dist/. "$RUNNER_TEMP/foof-pages/"
+          cp -R dist "$RUNNER_TEMP/foof-pages/dist"
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: ${{ runner.temp }}/foof-pages
       - uses: actions/deploy-pages@v4
         id: deployment
