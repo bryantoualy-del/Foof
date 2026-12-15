@@ -20,8 +20,9 @@ let network, tab='Combat', active='fouet', filter='all', query='', lastNotice=0,
 const state=()=>store.getState(), view=()=>network?.view()??{targets:[]};
 const tabs=['Combat','Grimoire','Social','Groupe','Personnage','Inventaire','Notes'];
 const damageTypes=['acide','contondant','force','feu','foudre','froid','nécrotique','perforant','poison','psychique','radiant','tonnerre','tranchant'];
-const spellIcons=Object.fromEntries(spells.map(({id})=>[id,id+(['main','mains','contre','bouclier'].includes(id)?'.webp':'.svg')]));
-Object.assign(spellIcons,{regard:'regard.svg',maintien:'regard.svg',tele:'tele.svg',instinct:'instinct.svg'});
+const sharedSvgIcons=new Set(['boule','monstre','presti','suggestion','trait']);
+const spellIcons=Object.fromEntries(spells.map(({id})=>[id,id+(sharedSvgIcons.has(id)?'.svg':'.webp')]));
+Object.assign(spellIcons,{regard:'regard.webp',maintien:'regard.webp',tele:'tele.webp',instinct:'instinct.webp'});
 const times={action:'Action',bonus:'Action bonus',reaction:'Réaction'};
 const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const button=(text,cmd,id='',style='quiet',off=false)=>`<button type="button" class="${style}" data-cmd="${cmd}" data-id="${escape(id)}"${off?' disabled':''}>${text}</button>`;
