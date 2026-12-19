@@ -130,3 +130,5 @@
 .spell-fx-premium{mix-blend-mode:screen}
 .spell-fx-ambient{z-index:3;opacity:.65}
 @keyframes foof-arcane-shade{0%,100%{opacity:0}20%{opacity:.4}55%{opacity:.25}}
+
+.paper .spell-source{display:inline-flex;align-items:center;min-height:44px;color:inherit;text-underline-offset:.18em}

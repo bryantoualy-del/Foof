@@ -155,6 +155,10 @@ function spellSummary(s){
 }
 const filters=[['all','Tous'],['star','Favoris'],['control','Contrôle'],['damage','Dégâts'],['reaction','Réactions'],['focus','Concentration'],...slotMax.map((_,i)=>[String(i),i?'Niv. '+i:'Mineurs'])];
 const normalize=value=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+function spellReference(spell){
+ const slug=normalize(spell.name).replace(/[^a-z0-9]+/g,'-');
+ return `https://www.aidedd.org/dnd/sorts.php?vf=${slug}`;
+}
 function book(){
  const s=state();
  const matches={
@@ -176,6 +180,7 @@ function book(){
  <div class="spellfacts">${[['Incantation',times[chosen.time]],['Portée',chosen.range],['Composantes',chosen.components],['Durée',(chosen.concentration?'Concentration · ':'')+chosen.duration],['Cibles',chosen.targets],['Résolution',spellSummary(chosen)]].map(([n,v])=>`<div><small>${n}</small>${v}</div>`).join('')}</div><hr>
  <h3>${chosen.ability?'Sauvegarde '+({INT:'d’intelligence',SAG:'de sagesse',CHA:'de charisme',DEX:'de dextérité'}[chosen.ability])+' · DD 16':'Effet'}</h3><p>${chosen.notes}</p>
  ${chosen.plus||chosen.extraTarget?'<hr><h3>À un niveau supérieur</h3><p>'+(chosen.extraTarget?'Une cible supplémentaire par niveau au-delà du niveau du sort.':`+${chosen.plus}d${chosen.dice[1]} par niveau d’emplacement supérieur.`)+'</p>':''}
+ <p><a class="spell-source" href="${spellReference(chosen)}" target="_blank" rel="noopener noreferrer">Fiche AideDD ↗</a></p>
  <div class="cast-row"><div><small>${cost(chosen.id)}</small>${abilityReason(chosen.id)||
  (chosen.level?'Disponibles · '+s.slots.slice(1).map((count,i)=>'N'+(i+1)+' '+count).join(' · '):'À volonté')}</div>${button('Lancer le sort','ability',chosen.id,'primary',!!abilityReason(chosen.id))}</div></article>`}</div>`;
 }
