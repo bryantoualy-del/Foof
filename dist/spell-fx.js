@@ -2,7 +2,7 @@ import {playPremiumFX} from './premium-fx.js';
 
 const ember=['trait','boule','mains'];
 const ward=['bouclier','absorption','armure','contre'];
-const gaze=['regard','maintien','piqure','instinct','charme','monstre','suggestion','amis','sommeil'];
+const gaze=['regard','maintien','instinct','charme','monstre','suggestion','amis','sommeil'];
 const between=(lo,hi)=>lo+Math.random()*(hi-lo);
 
 function smokeTexture(color){
@@ -37,7 +37,7 @@ function playSmoke(id,onEnd,ambient=false){
  const scale=Math.min(width,height)/520;
  const x=width*.51, y=height*.44;
  const fire=ember.includes(id)||id==='trait-critique', barrier=ward.includes(id), eye=gaze.includes(id);
- const bolt=id==='trait'||id==='trait-critique', duration=bolt?1040:1280;
+ const bolt=id==='trait'||id==='trait-critique', sliver=id==='piqure', duration=bolt||sliver?1040:1280;
  const light=fire?'255,175,84':barrier?'181,137,255':'207,122,250';
  const smoke=smokeTexture(fire?'103,52,119':'88,51,116');
  const mist=smokeTexture(fire?'238,101,63':'183,116,209');
@@ -100,6 +100,17 @@ function playSmoke(id,onEnd,ambient=false){
    ctx.stroke();
    ctx.beginPath();
    ctx.ellipse(0,0,Math.max(1,h*.28),Math.max(1,h*.85),0,0,Math.PI*2);
+   ctx.stroke();
+  }
+  if(sliver){
+   const reach=105*scale*Math.min(1,t*5);
+   ctx.beginPath();
+   for(let i=0;i<=12;i++){
+    const py=(i/6-1)*reach;
+    const px=Math.sin(i*1.6)*9*scale+Math.sin(i*.65)*13*scale;
+    if(i===0)ctx.moveTo(px,py);
+    else ctx.lineTo(px,py);
+   }
    ctx.stroke();
   }
   for(let i=0;i<3;i++){

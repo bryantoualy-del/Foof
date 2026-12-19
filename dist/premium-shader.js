@@ -125,7 +125,7 @@ vec3 inspiration(vec2 uv,vec2 aspect){
  return color;
 }
 
-// Six silhouettes share the same copper sparks, with distinct motion and palettes.
+// The arcane effects share copper sparks while keeping distinct silhouettes.
 vec3 arcana(vec2 uv,vec2 aspect){
  vec2 p=(uv-origin)*aspect;
  float r=length(p),angle=atan(p.y,p.x+.00001);
@@ -154,6 +154,11 @@ vec3 arcana(vec2 uv,vec2 aspect){
  }else if(effect==10){ // Restraint and slow: the dial tightens around its centre.
    float edge=mix(.26,.10,smoothstep(.12,.88,time));
    outline=bar(r-edge,.004)+bar(r-edge*.75,.005)*pow(max(0.,cos(angle*24.-time*3.)),12.);
+ }else if(effect==12){ // Mind sliver: a narrow fracture opens through the haze.
+   float crack=abs(p.x-.038*sin(p.y*36.)-.009*sin(p.y*121.));
+   float reach=.19*smoothstep(.02,.22,time);
+   outline=bar(crack,.0045)*(1.-smoothstep(reach*.72,reach+.001,abs(p.y)))
+     *(1.-smoothstep(.38,1.02,time));
  }else{ // Utility and dispel: tracery breaks away into sparks.
    float edges=abs(abs(p.x)+abs(p.y)-.16*arrive);
    outline=bar(edges,.005)*smoothstep(.13,.66,noise(p*80.+time*2.))

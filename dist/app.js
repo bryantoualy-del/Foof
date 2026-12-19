@@ -41,35 +41,34 @@ const numeric=(f,key)=>Number(f.get(key));
 const announced=()=>({id:crypto.randomUUID(),name:'Cible annoncée'});
 const submitChoice=(text,name,value,style='quiet')=>`<button type="submit" class="${style}" name="${name}" value="${value}">${text}</button>`;
 function nameTarget(id){return state().targets.find(t=>t.id===id)?.name??id;}
-function showResult(result,banner='Résolution confirmée'){
+function showResult(result){
  if(!result)return;
- const token=++lastNotice;clearTimeout(cleanup);stage?.stop();window.CompanionResultFocus.hide();ribbon.hidden=false;
- const finish=()=>{
-  if(token!==lastNotice)return;
-  stage?.stop();
-  const damages=(result.marks??[]).map(({damage,...part})=>({...part,amount:damage}));
-  const title=result.verdict?`${result.title} · ${result.verdict}`:result.title;
-  if((damages.length||result.attack||result.outcomes||result.pool)&&window.CompanionResultFocus.showStructured({
-   title,damages,attack:result.attack,outcomes:result.outcomes,pool:result.pool
-  })){
-   ribbon.hidden=true;
-   return;
-  }
-  ribbon.innerHTML=`<strong>${escape(result.title)}</strong><p>${escape(result.summary)}</p>`;
+ const token=++lastNotice;
+ clearTimeout(cleanup);
+ stage?.stop();
+ stage=null;
+ window.CompanionResultFocus.hide();
+ const damages=(result.marks??[]).map(({damage,...part})=>({...part,amount:damage}));
+ const title=result.verdict?`${result.title} · ${result.verdict}`:result.title;
+ const structured=(damages.length||result.attack||result.outcomes||result.pool)&&window.CompanionResultFocus.showStructured({
+  title,damages,attack:result.attack,outcomes:result.outcomes,pool:result.pool
+ });
+ ribbon.hidden=!!structured;
+ if(!structured){
+  ribbon.innerHTML=`<strong>${escape(title)}</strong><p>${escape(result.summary)}</p>`;
   cleanup=setTimeout(()=>{if(token===lastNotice)ribbon.hidden=true;},5400);
- };
- if(!result.fx||state().reduce||matchMedia('(prefers-reduced-motion: reduce)').matches){finish();return;}
- ribbon.innerHTML=`<strong>${escape(result.title)}</strong><p>${escape(banner)}</p>`;
+ }
+ if(!result.fx||state().reduce||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
  requestAnimationFrame(()=>requestAnimationFrame(()=>{
   if(token!==lastNotice)return;
-  stage=playSpellFX(result.fx,finish);
+  stage=playSpellFX(result.fx,()=>{if(token===lastNotice)stage=null;});
  }));
 }
 function message(title,summary){showResult({title,summary,marks:[]});}
-function go(type,payload,banner){
+function go(type,payload){
  const result=store.run(type,payload).result;
  const fx=result?.fx==='trait'&&result.verdict==='Critique'?'trait-critique':result?.fx||(type==='cast'?payload.id:'');
- showResult(fx?{...result,fx}:result,banner);
+ showResult(fx?{...result,fx}:result);
  return result;
 }
 function open(title,body,save,cta='Valider',extra='',variant=''){
@@ -219,10 +218,9 @@ function render(){
  const records=document.querySelector('.records');if(records&&old!=null)records.scrollTop=old;
 }
 const localSaveFields=(i='')=>`<div class="data-grid" data-local-save hidden>${field('save-mod'+i,'Modificateur JdS','type="number" min="-20" max="20" value="0"')}${select('save-mode'+i,'Mode du JdS',choices.slice(0,3),'normal')}</div>`;
-const hitBanners={critical:'Critique confirmé',hit:'Touché confirmé',miss:'Raté confirmé'};
 function decideAttack(pending,verdict,target=pending.target){
- if(!Object.hasOwn(hitBanners,verdict))throw Error('Choisis la décision du MJ.');
- go('resolve-attack',{operation:pending.operation,verdict,target},hitBanners[verdict]);
+ if(!['critical','hit','miss'].includes(verdict))throw Error('Choisis la décision du MJ.');
+ go('resolve-attack',{operation:pending.operation,verdict,target});
 }
 function resumeAttack(){
  const pending=state().pendingAttack;
@@ -287,15 +285,24 @@ function resolvePiqure(spell){
   const verdict=f.get('verdict');
   if(!verdict)throw Error('Indique la décision de sauvegarde.');
   go('cast',{id:spell.id,targets:[{...target,result:verdict,modifier:numeric(f,'modifier'),advantage:f.get('save-mode'),
-   resist:f.get('defense')==='resist',vulnerable:f.get('defense')==='vulnerable'}]},'Sauvegarde confirmée');
+   resist:f.get('defense')==='resist',vulnerable:f.get('defense')==='vulnerable'}]});
  },null);
 }
 const areaDamage=new Set(['boule','mains']);
 const counts=[['fail','Échecs'],['pass','Réussites'],['immune','Immunités']];
+function groupDecision(){
+ const counters=counts.map(([id,label])=>`<div class="count-group">
+ ${field('count-'+id,label,'type="number" min="0" max="16" inputmode="numeric" value="0"')}
+ <div class="count-steps">
+ <button class="quiet" type="button" data-cmd="count-down" data-id="${id}" aria-label="${label} : retirer une cible">−</button>
+ <button class="quiet" type="button" data-cmd="count-up" data-id="${id}" aria-label="${label} : ajouter une cible">+</button>
+ </div></div>`).join('');
+ return `<div class="target-counts">${counters}</div>`;
+}
 function saveDecision(area){
  const primary=`<div class="hit-actions" data-save-quick>${submitChoice('Échec','verdict','fail','hit-yes')}${submitChoice('Réussite','verdict','pass','hit-no')}</div>`;
  const countsForm=area?`<details class="cast-details" data-save-mixed><summary>Plusieurs créatures</summary>
- <div class="target-counts">${counts.map(([id,label])=>field('count-'+id,label,'type="number" min="0" max="16" inputmode="numeric" placeholder="0"')).join('')}</div>
+ ${groupDecision()}
  <div class="buttons">${submitChoice('Résoudre le groupe','verdict','group','primary')}</div></details>`:'';
  return primary+countsForm+`<details class="cast-details"><summary>Autre décision</summary>
  <div class="buttons">${submitChoice('Immunité','verdict','immune')}</div>
@@ -315,7 +322,8 @@ function spellDialog(spell){
  if(spell.id==='piqure'){resolvePiqure(spell);return;}
  const s=state(), l=spell.level, available=l?slotMax.flatMap((_,i)=>i>=l&&s.slots[i]>0?[[i,'Niveau '+i+' · '+s.slots[i]+' disponible(s)']]:[]):[];
  if(l&&(!available.length||!s.prepared.includes(spell.id)))throw Error(s.prepared.includes(spell.id)?'Aucun emplacement utilisable.':'Ce sort n’est pas préparé.');
- const area=areaDamage.has(spell.id)||spell.extraTarget&&available.some(([level])=>level>l);
+ const directGroup=areaDamage.has(spell.id);
+ const optionalGroup=spell.extraTarget&&available.some(([level])=>level>l);
  let body=`${l?select('level','Emplacement',available,available[0][0]):''}`;
  if(spell.kind==='save')body+=`<p class="spell-cost">JdS ${spell.ability} · DD ${identity.dc}</p>`;
  if(spell.concentration&&s.concentration)body+=check('replace','Remplacer la concentration sur '+escape(s.concentration.name));
@@ -327,11 +335,11 @@ function spellDialog(spell){
  if(spell.kind==='counter')body+=`${field('enemyLevel','Niveau du sort adverse (0 à 9)','type="number" min="0" max="9" required')}${modeForm()}`;
  if(['suggestion','presti','amis'].includes(spell.id))body+=field('note','Effet déclaré à la table','maxlength="100"');
  if(spell.id==='main')body+=check('invisible','Rendre la main invisible');
- if(spell.kind==='save')body+=saveDecision(area);
+ if(spell.kind==='save')body+=directGroup?groupDecision():saveDecision(optionalGroup);
  open(spell.name,body,f=>{
   const castLevel=l?numeric(f,'level'):0;
   let targets=[];
-  if(f.get('verdict')==='group')targets=readCounts(f,spell.extraTarget?1+castLevel-l:16);
+  if(directGroup||f.get('verdict')==='group')targets=readCounts(f,spell.extraTarget?1+castLevel-l:16);
   else if(spell.kind==='save'){
    const result=f.get('verdict');
    if(!result)throw Error('Indique la décision de sauvegarde.');
@@ -345,9 +353,8 @@ function spellDialog(spell){
   }else if(spell.kind==='armor'&&f.has('ally'))targets=[{...announced(),name:'Allié'}];
   if(spell.id==='suggestion'&&!String(f.get('note')??'').trim())throw Error('Indique la suggestion annoncée.');
   go('cast',{id:spell.id,level:castLevel,replace:f.has('replace'),eligible:f.has('eligible'),targets,
-   element:f.get('element'),amount:f.get('amount'),enemyLevel:numeric(f,'enemyLevel'),mode:f.get('mode'),manual:numeric(f,'manual'),note:f.get('note'),invisible:f.has('invisible')},
-   spell.kind==='save'?'Sauvegardes confirmées':spell.kind==='shield'?'Réaction confirmée':'Incantation confirmée');
- },spell.kind==='save'?null:'Lancer le sort');
+   element:f.get('element'),amount:f.get('amount'),enemyLevel:numeric(f,'enemyLevel'),mode:f.get('mode'),manual:numeric(f,'manual'),note:f.get('note'),invisible:f.has('invisible')});
+ },directGroup?'Résoudre le groupe':spell.kind==='save'?null:'Lancer le sort');
  extraForm=()=>{
   const rows=dialog.querySelector('[data-rows]');
   if(!rows)return;
@@ -375,7 +382,7 @@ function techniqueDialog(id){
  <div class="data-grid">${field('save-mod','Modificateur JdS','type="number" min="-20" max="20" value="0"')}${select('save-mode','Mode du JdS',choices.slice(0,3),'normal')}</div>
  <div class="buttons">${id==='tele'?submitChoice('Échec volontaire','verdict','fail'):submitChoice('Immunité','verdict','immune')}${submitChoice('Lancer ici','verdict','roll')}</div></details>`,f=>{
   go('technique',{id,target,eligible:f.has('eligible'),verdict:f.get('verdict'),direction:f.get('direction'),note:f.get('note'),
-   modifier:numeric(f,'save-mod'),advantage:f.get('save-mode')},'Sauvegarde confirmée');
+   modifier:numeric(f,'save-mod'),advantage:f.get('save-mode')});
  },null);
 }
 function ability(id){
@@ -501,6 +508,14 @@ function action(cmd,id){
  case 'cancel-attack':store.run('cancel-attack',{operation:id});dialog.close();break;
  case 'spell':active=id;render();break;
  case 'ability':ability(id);break;
+ case 'count-down':
+ case 'count-up':{
+  const field=dialog.querySelector(`[name="count-${id}"]`);
+  const current=Number(field.value);
+  field.value=Math.min(Number(field.max),Math.max(0,current+(cmd==='count-up'?1:-1)));
+  dialog.querySelector('[data-error]').textContent='';
+  break;
+ }
  case 'add-target':extraForm?.();break;
  case 'remove-target':{
   const rows=dialog.querySelector('[data-rows]');

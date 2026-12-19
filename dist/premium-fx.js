@@ -3,7 +3,7 @@ import {premiumFragment} from './premium-shader.js';
 const violet=[.73,.40,1], amber=[1,.52,.22], green=[.57,.82,.59], ash=[.83,.68,.97];
 const profiles={
  trait:[1,amber,1.12], 'trait-critique':[3,amber,1.32], boule:[0,amber,1.7], mains:[0,amber,1.42],
- regard:[9,violet,1.4], maintien:[9,violet,1.35], piqure:[9,ash,1.36], fouet:[10,violet,1.42],
+ regard:[9,violet,1.4], maintien:[9,violet,1.35], piqure:[12,ash,1.05], fouet:[10,violet,1.42],
  instinct:[8,violet,1.44], amis:[8,violet,1.44], charme:[9,violet,1.4], monstre:[9,violet,1.44],
  suggestion:[8,ash,1.44], sommeil:[8,violet,1.44], immo:[10,violet,1.42], banni:[11,violet,1.46],
  bouclier:[7,violet,1.46], armure:[7,ash,1.46], absorption:[7,green,1.46], contre:[11,ash,1.45],

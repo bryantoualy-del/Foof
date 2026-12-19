@@ -89,7 +89,8 @@
 .target-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .count-group input{width:100%;text-align:center}
 .count-steps{display:flex;gap:4px}
-.count-steps button{flex:1;padding-inline:0;min-height:44px;font-size:18px}
+.count-steps button{flex:1;padding-inline:0;min-width:44px;min-height:44px;font-size:18px}
+@media(max-width:390px){.target-counts{grid-template-columns:1fr}}
 .save-choices{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}
 .modal .save-choice{position:relative;display:block;min-height:0;cursor:pointer}
 .save-choice input{position:absolute;opacity:0;width:1px;height:1px}
@@ -99,7 +100,7 @@
 
 [data-rpg-economy-glow=action]{--rpg-economy-glow:#f5c542}
 [data-rpg-economy-glow=bonus]{--rpg-economy-glow:#22d3ee}
-[data-rpg-economy-glow=reaction]{--rpg-economy-glow:#b58aff}
+[data-rpg-economy-glow=reaction]{--rpg-economy-glow:#E879F9}
 [data-rpg-economy-glow=concentration]{--rpg-economy-glow:#10b981}
 #cc-turnbar-standard{grid-template-columns:repeat(5,minmax(0,1fr))}
 #cc-turnbar-standard .turn-resource{text-align:center}
@@ -128,4 +129,4 @@
 }
 .spell-fx-premium{mix-blend-mode:screen}
 .spell-fx-ambient{z-index:3;opacity:.65}
-@keyframes foof-arcane-shade{0%,100%{opacity:0}20%{opacity:.9}55%{opacity:.7}}
+@keyframes foof-arcane-shade{0%,100%{opacity:0}20%{opacity:.4}55%{opacity:.25}}
