@@ -194,7 +194,7 @@ function quick(id){
 function turnbar(){
  const s=state(), able=!disabled(s);
  return `<section id="cc-turnbar-standard" class="turn-strip" aria-label="Économie du tour">
- ${Object.entries(times).map(([id,name])=>{
+ ${Object.entries(times).filter(([id])=>id!=='rituel').map(([id,name])=>{
   const available=s.economy[id], blocked=!able||(s.closed&&id!=='reaction');
   const label=available?(blocked?'Indisponible':'Disponible'):'Utilisée · ↻';
   const action=available?'consommer':'restaurer';
