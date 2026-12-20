@@ -45,7 +45,7 @@ export function tableClient({store,portrait='',storage,Socket=WebSocket,change=(
   generation++;cancel(timer);const prior=socket;socket=null;prior?.close();invite=null;forget();view=blank();publish();
  }
  function sync(){
-  if(!view.connected)return;
+  if(!view.connected||store.dirty?.())return;
   const state=tacticalState(store.getState(),epoch,portrait),{stateRevision,...projection}=state;
   const fingerprint=JSON.stringify(projection);
   if(last!==fingerprint&&send({type:'state',state}))last=fingerprint;
@@ -152,3 +152,4 @@ export function tableClient({store,portrait='',storage,Socket=WebSocket,change=(
  store.subscribe(sync);
  return {connect,disconnect,sync,view:()=>({...view}),initiative,end,resume(){try{const saved=storage?.getItem(inviteKey);if(saved)connect(saved);}catch{forget();}}};
 }
+

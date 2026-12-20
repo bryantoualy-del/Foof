@@ -1,5 +1,5 @@
 import {identity, spellById, spells, slotMax, techniques, elements, statusList} from './catalogue.js';
-import {openStore, armor, mod, economyReason, disabled, adjustMode, key} from './moteur.js';
+import {openStore, armor, mod, economyReason, disabled, adjustMode, key, spellCatalog, lookupSpell} from './moteur.js';
 import {tableClient} from './connect.js';
 import {playSpellFX} from './spell-fx.js';
 
@@ -23,7 +23,9 @@ const damageTypes=['acide','contondant','force','feu','foudre','froid','nécroti
 const sharedSvgIcons=new Set(['boule','monstre','presti','suggestion','trait']);
 const spellIcons=Object.fromEntries(spells.map(({id})=>[id,id+(sharedSvgIcons.has(id)?'.svg':'.webp')]));
 Object.assign(spellIcons,{regard:'regard.webp',maintien:'regard.webp',tele:'tele.webp',instinct:'instinct.webp'});
-const times={action:'Action',bonus:'Action bonus',reaction:'Réaction'};
+const times={action:'Action',bonus:'Action bonus',reaction:'Réaction',rituel:'Rituel'};
+const grimoire=()=>spellCatalog(state());
+const known=id=>lookupSpell(state(),id);
 const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const button=(text,cmd,id='',style='quiet',off=false)=>`<button type="button" class="${style}" data-cmd="${cmd}" data-id="${escape(id)}"${off?' disabled':''}>${text}</button>`;
 const icon=type=>{
@@ -67,6 +69,7 @@ function showResult(result){
 function message(title,summary){showResult({title,summary,marks:[]});}
 function go(type,payload){
  const result=store.run(type,payload).result;
+ if(store.dirty?.()){message('Correction non sauvegardée',store.warning());return result;}
  const fx=result?.fx==='trait'&&result.verdict==='Critique'?'trait-critique':result?.fx||(type==='cast'?payload.id:'');
  showResult(fx?{...result,fx}:result);
  return result;
@@ -89,31 +92,103 @@ function stats(){
  return `<section class="stats" aria-label="État du personnage">
  <div class="stat"><small>Points de vie</small><button data-cmd="health"><strong>${s.hp} <small>/ ${s.max}</small></strong></button><div class="hpbar" style="width:${hp}%"></div></div>
  <div class="stat"><small>PV temporaires</small><button data-cmd="health"><strong>${s.temp}</strong></button></div>
- <div class="stat"><small>CA</small><button data-cmd="effects"><strong>${armor(s)}</strong></button></div>
+ <div class="stat"><small>CA</small><button data-cmd="mrc-ac"><strong>${armor(s)}</strong></button></div>
  <div class="stat"><small>Initiative</small><button data-cmd="initiative"><strong>${s.initiative??'+0'}</strong></button></div>
  <div class="stat"><small>Concentration</small><button data-cmd="effects"><strong class="word">${escape(s.concentration?.name||'Aucune')}${s.checks.length?' · JdS':''}</strong></button></div>
  <div class="stat"><small>États actifs</small><button data-cmd="conditions"><strong class="word">${s.statuses.length||s.exhaustion?`${s.statuses.length} état${s.statuses.length!==1?'s':''}${s.exhaustion?' · Fatigue '+s.exhaustion:''}`:'Aucun'}</strong></button></div></section>`;
 }
+function poolRow(name,id,current,max,step=1){
+ return `<div class="mrc-row"><span>${escape(name)}</span>${button('−','mrc-minus',id,'mrc-step',current<step)}<output aria-live="polite">${current}${max!=null?'/'+max:''}</output>${button('+','mrc-plus',id,'mrc-step',max!=null&&current+step>max||max==null&&current+step>999)}</div>`;
+}
 function slots(){
- return `<section class="panel panel-body combat-slots"><div class="panel-head"><h2>Emplacements</h2></div><div class="slot-grid">${slotMax.slice(1).map((max,i)=>`<div class="slot"><small style="text-align:left">Niv. ${i+1}</small><div class="pips" aria-hidden="true">${Array.from({length:max},(_,j)=>`<i class="pip ${j>=state().slots[i+1]?'used':''}"></i>`).join('')}</div><small>${state().slots[i+1]}/${max}</small></div>`).join('')}</div></section>`;
+ const s=state();
+ return `<section class="panel panel-body combat-slots"><div class="panel-head"><h2>Emplacements</h2>${button('Modifier','mrc-edit','','quiet')}</div>
+ <div class="slot-grid">${s.slotCaps.slice(1).map((max,i)=>poolRow('Niv. '+(i+1),'slot:'+String(i+1),s.slots[i+1],max)).join('')}</div>
+ <div class="mrc-resources"><h3>Corrections</h3>${poolRow('PV','hp',s.hp,s.max)}${poolRow('PV temp.','temp',s.temp,null)}${poolRow('Dés de vie','hitDice',s.hitDice,s.hitDiceMax)}${s.resources.map(r=>poolRow(r.name,'custom:'+r.id,r.current,r.max)).join('')}
+ ${button(s.inspiration?'Retirer inspiration':'Ajouter inspiration','inspire')}${button('Économie, états, classe','mrc-edit')}</div></section>`;
+}
+function poolInfo(key){
+ const s=state(),[kind,id]=key.split(':');
+ if(kind==='slot'){const level=Number(id);return {kind,level,current:s.slots[level],max:s.slotCaps[level]};}
+ if(kind==='custom'){const r=s.resources.find(r=>r.id===id);if(!r)throw Error('Ressource inconnue.');return {...r,kind:'resource'};}
+ if(kind==='hp')return {kind,current:s.hp,max:s.max};
+ if(kind==='temp')return {kind,current:s.temp,max:null};
+ if(kind==='hitDice')return {kind,current:s.hitDice,max:s.hitDiceMax};
+ throw Error('Ressource inconnue.');
+}
+function adjustPool(key,delta){
+ const row=poolInfo(key);go('mrc-pool',{kind:row.kind,id:row.id,level:row.level,current:row.current+delta});
+}
+function mrcEdit(){
+ const s=state();
+ const fields=[['PV','hp'],['PV temporaires','temp'],['Dés de vie','hitDice'],...s.slotCaps.slice(1).map((_,i)=>['Emplacement N'+(i+1),'slot:'+(i+1)]),...s.resources.map(r=>[r.name,'custom:'+r.id])];
+ open('Édition des ressources',`<p class="summary">Correction seule, sans lancer ni dépenser d’action. Les valeurs d’emplacement et ressources privées restent sur cet appareil.</p>
+ <div class="mrc-advanced">${fields.map(([name,id])=>{const r=poolInfo(id);return button(escape(name)+' · '+r.current+(r.max==null?'':'/'+r.max),'mrc-pool-edit',id);}).join('')}</div>
+ <div class="mrc-advanced">${button('CA · '+armor(s),'mrc-ac')}${button('Déplacement · '+s.economy.movement+' m','mrc-movement')}${button('Actions / bonus / réaction','mrc-economy')}${button('États et épuisement','conditions')}${button('Concentration et effets','effects')}${s.hp===0?button('JdS mort · correction','mrc-death'):''}${button('Restauration arcanique','mrc-recovery')}${button('Restrictions Regard / Charme','mrc-locks')}${button('Ajouter ressource personnalisée','mrc-resource')}${button('Inventaire','tab','Inventaire')}</div>
+ ${store.dirty()?button('Réessayer la sauvegarde','mrc-retry'):''}${button('Annuler dernière opération','undo','','quiet',!store.canUndo())}`);
+}
+function directNumber(f,name){const raw=f.get(name);if(raw===null||String(raw).trim()==='')throw Error('Valeur requise : '+name);return Number(raw);}
+function mrcPoolEdit(key){
+ const r=poolInfo(key);
+ open('Valeur et maximum',`<p class="summary">Indique les valeurs finales. Si tu abaisses le maximum sous la valeur courante, corrige aussi cette dernière explicitement.</p>
+ ${field('current','Valeur actuelle',`type="number" min="0" max="999" required value="${r.current}"`)}
+ ${r.max!=null?field('max','Maximum',`type="number" min="0" max="999" required value="${r.max}"`):''}
+ ${r.kind==='resource'?button('Renommer','mrc-resource',r.id)+button('Supprimer','mrc-remove-resource',r.id):''}`,
+ f=>{const current=directNumber(f,'current'),max=r.max==null?undefined:directNumber(f,'max');go('mrc-pool',{kind:r.kind,id:r.id,level:r.level,current,max});mrcEdit();return false;},'Appliquer',button('Retour','mrc-edit'));
+}
+function mrcResource(id){
+ const r=state().resources.find(x=>x.id===id);
+ open(r?'Modifier la ressource':'Ajouter une ressource',`${field('name','Nom',`required value="${escape(r?.name??'')}"`)}${field('current','Valeur',`type="number" min="0" max="999" required value="${r?.current??0}"`)}${field('max','Maximum',`type="number" min="0" max="999" required value="${r?.max??1}"`)}`,f=>{go('mrc-resource',{id:r?.id,name:f.get('name'),current:directNumber(f,'current'),max:directNumber(f,'max')});mrcEdit();return false;},'Appliquer',button('Retour','mrc-edit'));
+}
+function mrcAC(){
+ const s=state();
+ open('Correction de CA',`<p class="summary">CA finale : ${armor(s)}. Armure de mage / Bouclier restent calculés séparément.</p>${field('base','CA de base',`type="number" min="0" max="99" required value="${s.acBase}"`)}${field('adjustment','Bonus / malus manuel',`type="number" min="-99" max="99" required value="${s.acAdjustment}"`)}`,
+ f=>go('mrc-ac',{base:directNumber(f,'base'),adjustment:directNumber(f,'adjustment')}));
+}
+function mrcMovement(){
+ const s=state();open('Correction de déplacement',`${field('current','Mètres restants',`type="number" min="0" max="999" step="0.5" required value="${s.economy.movement}"`)}${field('speed','Vitesse de base',`type="number" min="0" max="999" step="0.5" required value="${s.speed}"`)}`,f=>go('mrc-movement',{current:directNumber(f,'current'),speed:directNumber(f,'speed')}));
+}
+function mrcEconomy(){
+ const s=state();open('Correction d’économie',`<p>Modifie les disponibilités sans ouvrir ni fermer de tour.</p>${Object.keys(s.economy).filter(k=>k!=='movement').map(k=>button(times[k]+' · '+(s.economy[k]?'disponible':'utilisée'),'mrc-economy-toggle',k)).join('')}`);
+}
+function mrcDeath(){
+ const d=state().death;open('JdS contre la mort · correction',`${field('success','Réussites',`type="number" min="0" max="3" required value="${d.success}"`)}${field('fail','Échecs',`type="number" min="0" max="3" required value="${d.fail}"`)}`,f=>go('mrc-death',{success:directNumber(f,'success'),fail:directNumber(f,'fail')}));
+}
+function mrcRecovery(){
+ const s=state();open('Restauration arcanique · correction',select('mode','État',[['locked','Pas encore disponible'],['open','Disponible'],['used','Utilisée']],s.recoveryUsed?'used':s.recoveryOpen?'open':'locked'),f=>go('mrc-recovery',{used:f.get('mode')==='used',open:f.get('mode')==='open'}));
+}
+function mrcLocks(){
+ const s=state();open('Restrictions de cibles',`<p class="summary">Identifiants des cibles bloquées jusqu’au repos long. Retire une entrée pour annuler son verrou ou ajoute un identifiant connu.</p>
+ ${field('regard','Regard hypnotique (virgules)',`value="${escape(s.locks.regard.join(', '))}"`)}${field('instinct','Charme instinctif (virgules)',`value="${escape(s.locks.instinct.join(', '))}"`)}`,
+ f=>{go('mrc-locks',{locks:{regard:String(f.get('regard')).split(','),instinct:String(f.get('instinct')).split(',')}});});
+}
+function mrcConcentration(){
+ const c=state().concentration;open('Concentration · correction',`${field('name','Nom',`required value="${escape(c?.name??'')}"`)}${field('seconds','Durée restante (secondes)',`type="number" min="1" max="86400" required value="${Math.max(1,c?c.expires-state().time:60)}"`)}`,
+ f=>go('mrc-concentration',{name:f.get('name'),seconds:directNumber(f,'seconds'),edit:!!c}));
+}
+function mrcEffect(key){
+ const e=state().effects.find(x=>x.key===key);open(e?'Corriger un effet':'Ajouter un effet manuel',`${field('name','Nom',`required value="${escape(e?.name??'')}"`)}${field('seconds','Durée restante (secondes)',`type="number" min="1" max="86400" required value="${Math.max(1,e?.expires?e.expires-state().time:60)}"`)}`,
+ f=>go('mrc-effect',{key:e?.key,name:f.get('name'),seconds:directNumber(f,'seconds')}));
 }
 function cost(id){
- const spell=spellById[id];
+ const spell=known(id);
  const time=techniques[id]?.time??spell?.time??'action';
  return times[time]+(spell?.level?' · Empl. '+spell.level+'+':'');
 }
 function abilityReason(id){
- const s=state(), spell=spellById[id], time=techniques[id]?.time??spell?.time??'action';
+ const s=state(), spell=known(id), time=techniques[id]?.time??spell?.time??'action';
+ if(spell?.manualOnly)return 'Résolution manuelle — aucun débit automatique.';
  if(id==='maintien'&&s.gaze?.endTurn!==s.turn)return 'Maintien au prochain tour.';
  if(id==='tele'&&!s.teleAbility)return 'Caractéristique à régler.';
  return economyReason(s,time)||(spell?.level&&!s.prepared.includes(id)?'Sort non préparé.':
   spell?.level&&!s.slots.slice(spell.level).some(Boolean)?'Aucun emplacement utilisable.':'');
 }
 function quick(id){
- const title=spellById[id]?.name??techniques[id]?.name??'Bâton', type=id==='staff'?'contondant':spellById[id]?.element;
- const reason=abilityReason(id), economy=techniques[id]?.time??spellById[id]?.time??'action';
+ if(spellById[id]&&!known(id))return '';
+ const title=known(id)?.name??techniques[id]?.name??'Bâton', type=id==='staff'?'contondant':known(id)?.element;
+ const reason=abilityReason(id), economy=techniques[id]?.time??known(id)?.time??'action';
  return `<button ${reason?'':`data-rpg-economy-glow="${economy}"`} class="action ${id==='regard'||id==='maintien'?'selected':''} ${reason?'unavailable':''}" data-cmd="ability" data-id="${id}">
- ${glyph(id,type)}<span><b>${title}</b>${spellById[id]?.level?`<small class="action-cost">Niv. ${spellById[id].level}</small>`:''}
+ ${glyph(id,type)}<span><b>${escape(title)}</b>${known(id)?.level?`<small class="action-cost">Niv. ${known(id).level}</small>`:''}
  ${reason&&!economyReason(state(),economy)?`<small>${escape(reason)}</small>`:''}</span></button>`;
 }
 function turnbar(){
@@ -149,11 +224,12 @@ function combat(){
  <section class="panel panel-body"><div class="panel-head"><h2>Réactions</h2></div><div class="reaction-list">${['bouclier','contre','instinct','absorption'].map(quick).join('')}</div></section></div></div>`;
 }
 function spellSummary(s){
+ if(s.manualOnly)return 'Résolution manuelle';
  const hit=s.kind==='save'?'JdS '+s.ability+' · DD 16':s.kind==='attack'?'Attaque de sort +8':s.kind==='counter'?'Test d’INT +5':s.kind==='pool'?'Réserve de PV':s.targets;
  const dice=s.dice?` · ${s.dice[0]}d${s.dice[1]}${s.element?' '+s.element:''}`:'';
  return hit+dice;
 }
-const filters=[['all','Tous'],['star','Favoris'],['control','Contrôle'],['damage','Dégâts'],['reaction','Réactions'],['focus','Concentration'],...slotMax.map((_,i)=>[String(i),i?'Niv. '+i:'Mineurs'])];
+const filters=[['all','Tous'],['star','Favoris'],['control','Contrôle'],['damage','Dégâts'],['reaction','Réactions'],['focus','Concentration'],...Array.from({length:10},(_,i)=>[String(i),i?'Niv. '+i:'Mineurs'])];
 const normalize=value=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 function spellReference(spell){
  const slug=normalize(spell.name).replace(/[^a-z0-9]+/g,'-');
@@ -165,24 +241,25 @@ function book(){
   all:()=>true,star:x=>s.favorites.includes(x.id),control:x=>!!x.effect||x.kind==='pool',
   damage:x=>!!x.element,reaction:x=>x.time==='reaction',focus:x=>x.concentration
  };
- const visible=spells.filter(x=>(matches[filter]?.(x)??x.level===Number(filter))&&
+ const visible=grimoire().filter(x=>(matches[filter]?.(x)??x.level===Number(filter))&&
   normalize([x.name,x.school,x.notes].join(' ')).includes(normalize(query.trim())));
  const chosen=visible.find(x=>x.id===active)??visible[0];
- return `<div class="book"><section class="panel book-list"><div class="panel-head"><h2>Grimoire</h2>${button(s.prepared.length+' / 13 préparés','prepare','','quiet')}</div>
+ return `<div class="book"><section class="panel book-list"><div class="panel-head"><h2>Grimoire</h2>${button(s.prepared.length+' / 13 préparés','prepare','','quiet')}${button('Éditer','mrc-book')}</div>
  ${field('spell-query','Rechercher un sort',`type="search" value="${escape(query)}" autocomplete="off"`)}
  <div class="filters">${filters.map(([id,n])=>`<button class="${filter===id?'on':''}" aria-pressed="${filter===id}" data-cmd="filter" data-id="${id}">${n}</button>`).join('')}</div>
  <div class="records">${visible.map(x=>`<div class="spell-record">
-  <button data-cmd="spell" data-id="${x.id}" class="record ${x.id===chosen?.id?'on':''}">${glyph(x.id,x.element)}<span><b>${x.name}</b><small>${times[x.time]} · ${x.concentration?'Concentration':spellSummary(x)}</small></span><small>${x.level?'Niv. '+x.level:'Mineur'}</small></button>
-  <button class="quiet favorite" data-cmd="favorite" data-id="${x.id}" aria-pressed="${s.favorites.includes(x.id)}" aria-label="Favori · ${x.name}">${s.favorites.includes(x.id)?'★':'☆'}</button>
+  <button data-cmd="spell" data-id="${escape(x.id)}" class="record ${x.id===chosen?.id?'on':''}">${glyph(x.id,x.element)}<span><b>${escape(x.name)}</b><small>${escape(times[x.time])} · ${x.concentration?'Concentration':escape(spellSummary(x))}</small></span><small>${x.level?'Niv. '+x.level:'Mineur'}</small></button>
+  <button class="quiet favorite" data-cmd="favorite" data-id="${escape(x.id)}" aria-pressed="${s.favorites.includes(x.id)}" aria-label="Favori · ${escape(x.name)}">${s.favorites.includes(x.id)?'★':'☆'}</button>
  </div>`).join('')||'<p class="detail-text">Aucun sort trouvé.</p>'}</div></section>
  ${!chosen?'<article class="paper"><h2>Aucun sort sélectionné</h2></article>':`
- <article class="paper"><div class="spellhead"><div><small>${chosen.level?'NIVEAU '+chosen.level:'SORT MINEUR'} · ${chosen.school.toUpperCase()}</small><h2>${chosen.name}</h2></div>${glyph(chosen.id,chosen.element)}</div>
- <div class="spellfacts">${[['Incantation',times[chosen.time]],['Portée',chosen.range],['Composantes',chosen.components],['Durée',(chosen.concentration?'Concentration · ':'')+chosen.duration],['Cibles',chosen.targets],['Résolution',spellSummary(chosen)]].map(([n,v])=>`<div><small>${n}</small>${v}</div>`).join('')}</div><hr>
- <h3>${chosen.ability?'Sauvegarde '+({INT:'d’intelligence',SAG:'de sagesse',CHA:'de charisme',DEX:'de dextérité'}[chosen.ability])+' · DD 16':'Effet'}</h3><p>${chosen.notes}</p>
+ <article class="paper"><div class="spellhead"><div><small>${chosen.level?'NIVEAU '+chosen.level:'SORT MINEUR'} · ${escape(chosen.school.toUpperCase())}</small><h2>${escape(chosen.name)}</h2></div>${glyph(chosen.id,chosen.element)}</div>
+ <div class="spellfacts">${[['Incantation',times[chosen.time]],['Portée',chosen.range],['Composantes',chosen.components],['Durée',(chosen.concentration?'Concentration · ':'')+chosen.duration],['Cibles',chosen.targets],['Résolution',spellSummary(chosen)]].map(([n,v])=>`<div><small>${escape(n)}</small>${escape(v)}</div>`).join('')}</div><hr>
+ <h3>${chosen.ability?'Sauvegarde '+({INT:'d’intelligence',SAG:'de sagesse',CHA:'de charisme',DEX:'de dextérité'}[chosen.ability])+' · DD 16':'Effet'}</h3><p>${escape(chosen.notes)}</p>
  ${chosen.plus||chosen.extraTarget?'<hr><h3>À un niveau supérieur</h3><p>'+(chosen.extraTarget?'Une cible supplémentaire par niveau au-delà du niveau du sort.':`+${chosen.plus}d${chosen.dice[1]} par niveau d’emplacement supérieur.`)+'</p>':''}
- <p><a class="spell-source" href="${spellReference(chosen)}" target="_blank" rel="noopener noreferrer">Fiche AideDD ↗</a></p>
+ ${chosen.manualOnly?`<p class="detail-text">Résolution manuelle, à confirmer avec le MJ : aucun jet/action/emplacement n’est automatiquement consommé. Source : ${escape(chosen.source||'à renseigner')}</p>`:`<p><a class="spell-source" href="${spellReference(chosen)}" target="_blank" rel="noopener noreferrer">Fiche AideDD ↗</a></p>`}
+  <div class="buttons">${button('Modifier la fiche','mrc-spell',chosen.id)}${button('Retirer','mrc-remove-spell',chosen.id)}${chosen.manualOnly&&spellById[chosen.id]?button('Restaurer version native','mrc-native-spell',chosen.id):''}</div>
  <div class="cast-row"><div><small>${cost(chosen.id)}</small>${abilityReason(chosen.id)||
- (chosen.level?'Disponibles · '+s.slots.slice(1).map((count,i)=>'N'+(i+1)+' '+count).join(' · '):'À volonté')}</div>${button('Lancer le sort','ability',chosen.id,'primary',!!abilityReason(chosen.id))}</div></article>`}</div>`;
+ (chosen.level?'Disponibles · '+s.slots.slice(1).map((count,i)=>'N'+(i+1)+' '+count).join(' · '):'À volonté')}</div>${chosen.manualOnly?button('Corriger ressources','mrc-edit','','quiet'):button('Lancer le sort','ability',chosen.id,'primary',!!abilityReason(chosen.id))}</div></article>`}</div>`;
 }
 function group(){
  const rows=view().group??[];
@@ -205,7 +282,7 @@ function group(){
 function person(){
  const s=state();
  return `<section class="panel utility"><div class="panel-head"><h2>Personnage</h2>${button('Réglages','settings')}</div><div class="info-grid">
- <div class="box"><h3>Caractéristiques</h3><ul class="compact">${Object.entries(identity.scores).map(([id,value])=>`<li><strong>${id} · ${value}</strong><span>JdS ${mod(identity.saves[id])} ${['INT','SAG'].includes(id)?'•':''}</span></li>`).join('')}</ul><p>Maîtrise +3 · Magie +8 · DD 16 · ${s.hitDice}/8 dés de vie d6</p><p>Inspiration : ${s.inspiration?'disponible':'aucune'} ${button(s.inspiration?'Retirer':'Ajouter','inspire')}</p></div>
+ <div class="box"><h3>Caractéristiques</h3><ul class="compact">${Object.entries(identity.scores).map(([id,value])=>`<li><strong>${id} · ${value}</strong><span>JdS ${mod(identity.saves[id])} ${['INT','SAG'].includes(id)?'•':''}</span></li>`).join('')}</ul><p>Maîtrise +3 · Magie +8 · DD 16 · ${s.hitDice}/${s.hitDiceMax} dés de vie d6</p><p>Inspiration : ${s.inspiration?'disponible':'aucune'} ${button(s.inspiration?'Retirer':'Ajouter','inspire')}</p></div>
  <div class="box"><h3>Compétences</h3><ul class="compact">${Object.entries(identity.skills).map(([name,value])=>`<li><span>${identity.trained.includes(name)?'◆ ':''}${name}</span>${button(mod(value),'skill',name,'icon-btn')}</li>`).join('')}</ul></div>
  <div class="box"><h3>Origine et maîtrises</h3><p>Humain · Ermite · Loyal Neutre</p><p>Commun, elfique · Kit d’herboriste</p><p>${identity.weapons.join(', ')}</p><p>Passifs : Perception 12 · Intuition 12 · Investigation 15</p><h3>Aptitudes</h3><p><strong>Enchanteur érudit.</strong> Temps et coût de copie des enchantements divisés par deux.</p><p><strong>Découverte.</strong> La réclusion de Foof lui a révélé un secret à définir avec le MJ.</p><p><strong>Télékinésiste.</strong> ${s.teleAbility?'DD '+(11+Math.floor((identity.scores[s.teleAbility]-10)/2)):'Caractéristique à confirmer'}. ${s.handKnown===null?'Portée de Main de mage à confirmer.':s.handKnown?'Main de mage : 18 m.':'Main de mage : 9 m.'}</p></div></div></section>`;
 }
@@ -216,7 +293,7 @@ function render(){
  const draft=textarea?.value;
  const n=view(), s=state(), shared=n.connected&&n.session?.phase==='fight';
  const label=shared?'Signaler la fin du tour':'Nouveau tour local';
- const footer=`<footer class="bottom"><p><small>${escape(store.warning()||n.delivery?.text||n.status||'Autonome')} · Tour ${s.turn}${s.closed?' terminé':''}</small></p>${s.hp===0?button('Sauvegarde contre la mort','death'):button('Jets et sauvegardes','roll')}${button('Repos','rest')}${button(label,'turn','','primary',shared&&(!n.turnKey||s.closed))}</footer>`;
+ const footer=`<footer class="bottom"><p><small>${escape(store.warning()||n.delivery?.text||n.status||'Autonome')} · Tour ${s.turn}${s.closed?' terminé':''}</small></p>${store.dirty()?button('Réessayer','mrc-retry'):''}${s.hp===0?button('Sauvegarde contre la mort','death'):button('Jets et sauvegardes','roll')}${button('Repos','rest')}${button(label,'turn','','primary',shared&&(!n.turnKey||s.closed))}</footer>`;
  if(textarea&&document.activeElement===textarea)return;
  root.innerHTML=head()+stats()+turnbar()+({Combat:combat,Grimoire:book,Social:social,Personnage:person,Inventaire:inventory,Groupe:group,Notes:notes}[tab])()+footer;
  if(draft!==undefined&&tab==='Notes')document.querySelector('#notes').value=draft;
@@ -231,7 +308,7 @@ function resumeAttack(){
  const pending=state().pendingAttack;
  if(!pending)throw Error('Aucun jet en attente.');
  const {id,rolled}=pending, bonus=id==='trait'?identity.attack:2;
- const title=spellById[id]?.name??'Bâton';
+ const title=known(id)?.name??'Bâton';
  const normal=rolled.natural>1&&rolled.natural<20;
  const miss=rolled.natural!==20?submitChoice('Raté','verdict','miss','hit-no'):'';
  const hit=rolled.natural!==1?submitChoice(normal?'Touché':'Critique','verdict',normal?'hit':'critical','hit-yes'):'';
@@ -325,7 +402,7 @@ function readCounts(f,maximum){
 function spellDialog(spell){
  if(spell.kind==='attack'){attackDialog(spell);return;}
  if(spell.id==='piqure'){resolvePiqure(spell);return;}
- const s=state(), l=spell.level, available=l?slotMax.flatMap((_,i)=>i>=l&&s.slots[i]>0?[[i,'Niveau '+i+' · '+s.slots[i]+' disponible(s)']]:[]):[];
+ const s=state(), l=spell.level, available=l?s.slotCaps.flatMap((_,i)=>i>=l&&s.slots[i]>0?[[i,'Niveau '+i+' · '+s.slots[i]+' disponible(s)']]:[]):[];
  if(l&&(!available.length||!s.prepared.includes(spell.id)))throw Error(s.prepared.includes(spell.id)?'Aucun emplacement utilisable.':'Ce sort n’est pas préparé.');
  const directGroup=areaDamage.has(spell.id);
  const optionalGroup=spell.extraTarget&&available.some(([level])=>level>l);
@@ -396,11 +473,11 @@ function ability(id){
  if(reason)throw Error(reason);
  if(id==='staff')attackDialog();
  else if(techniques[id])techniqueDialog(id);
- else if(spellById[id])spellDialog(spellById[id]);
+ else if(known(id)&&!known(id).manualOnly)spellDialog(known(id));
 }
 function rest(){
  const s=state();
- open('Repos',`<p class="summary">Dés de vie : ${s.hitDice}/8. Restauration arcanique : ${s.recoveryUsed?'déjà utilisée':s.recoveryOpen?'disponible':'après un repos court'}.</p>
+ open('Repos',`<p class="summary">Dés de vie : ${s.hitDice}/${s.hitDiceMax}. Restauration arcanique : ${s.recoveryUsed?'déjà utilisée':s.recoveryOpen?'disponible':'après un repos court'}.</p>
  <div class="data-grid">${select('kind','Type de repos',[['short','Repos court · 1 h'],['long','Repos long · 8 h']],'short')}
  ${field('dice','Dés de vie à dépenser (repos court)',`type="number" min="0" max="${s.hitDice}" value="0"`)}</div>
  ${check('supplies','Repos long avec nourriture et boisson',true)}
@@ -409,13 +486,14 @@ function rest(){
 function recovery(){
  const s=state();
  if(!s.recoveryOpen)throw Error('Termine un repos court pour restaurer des emplacements.');
- open('Restauration arcanique',`<p class="summary">Tu peux récupérer jusqu’à quatre niveaux cumulés parmi les emplacements dépensés.</p><div class="data-grid">${slotMax.slice(1).map((max,i)=>field('l'+(i+1),'Niveau '+(i+1),`type="number" min="0" max="${max-s.slots[i+1]}" value="0"`)).join('')}</div>`,f=>go('recovery',{plan:[1,2,3,4].map(i=>numeric(f,'l'+i))}),'Récupérer');
+ open('Restauration arcanique',`<p class="summary">Tu peux récupérer jusqu’à quatre niveaux cumulés parmi les emplacements dépensés.</p><div class="data-grid">${s.slotCaps.slice(1).map((max,i)=>field('l'+(i+1),'Niveau '+(i+1),`type="number" min="0" max="${max-s.slots[i+1]}" value="0"`)).join('')}</div>`,f=>go('recovery',{plan:[1,2,3,4].map(i=>numeric(f,'l'+i))}),'Récupérer');
 }
 function effects(){
  const s=state();
  open('Effets et concentration',`${s.concentration?`<p>Concentration : <strong>${escape(s.concentration.name)}</strong></p>${button('Arrêter la concentration','drop')}`:'<p>Aucune concentration en cours.</p>'}
- ${s.checks.map(c=>button('JdS CON · DD '+c.dc,'conc',c.id)).join('')}
- <ul class="compact">${s.effects.map(e=>`<li><div><strong>${escape(e.name)}</strong><small> · ${escape(e.targetName??(e.target==='self'?'Foof':nameTarget(e.target)))}${e.expires?' · '+Math.max(0,e.expires-s.time)+' s':''}</small>${e.instruction?'<p>'+escape(e.instruction)+'</p>':''}</div><div>${e.id==='piqure'?button('Jet −1d4','consume',e.key,'icon-btn'):''}${button(e.id==='immo'?'JdS réussi / fin':'Terminer','expire',e.key,'icon-btn')}</div></li>`).join('')}</ul>
+ ${button(s.concentration?'Corriger concentration':'Activer concentration manuelle','mrc-concentration')}${button('Ajouter un effet manuel','mrc-effect')}
+  ${s.checks.map(c=>button('JdS CON · DD '+c.dc,'conc',c.id)).join('')}
+ <ul class="compact">${s.effects.map(e=>`<li><div><strong>${escape(e.name)}</strong><small> · ${escape(e.targetName??(e.target==='self'?'Foof':nameTarget(e.target)))}${e.expires?' · '+Math.max(0,e.expires-s.time)+' s':''}</small>${e.instruction?'<p>'+escape(e.instruction)+'</p>':''}</div><div>${e.id==='piqure'?button('Jet −1d4','consume',e.key,'icon-btn'):''}${!e.instance&&e.key!==s.gaze?.key?button('Corriger','mrc-effect',e.key,'icon-btn'):''}${button(e.id==='immo'?'JdS réussi / fin':'Terminer','expire',e.key,'icon-btn')}</div></li>`).join('')}</ul>
  ${s.gaze?button('Interrompre le regard','gaze-end'):''}${button('Faire avancer le temps','clock')}`);
 }
 function settings(){
@@ -489,11 +567,28 @@ function backup(){
   store.import(await f.get('save').text());message('Sauvegarde chargée','Profil et ressources restaurés.');
  });
 }
+function mrcBook(){
+ const s=state(),removed=s.removedSpells.filter(id=>spellById[id]);
+ open('Édition du grimoire',`<p class="summary">Ajoute un sort ou modifie une fiche. Toute fiche personnalisée est à résolution manuelle, sans automatisme inventé. La préparation reste limitée à 13 sorts à emplacement après repos long.</p>
+ ${button('Ajouter un sort','mrc-spell')}${button('Préparer les sorts','prepare')}
+ ${removed.length?`<h3>Sorts natifs retirés</h3>${removed.map(id=>button('Restaurer '+escape(spellById[id].name),'mrc-native-spell',id)).join('')}`:''}`);
+}
+function mrcSpell(id){
+ const sp=known(id),val=k=>escape(sp?.[k]??'');
+ open(sp?'Modifier un sort':'Ajouter un sort',`<p class="summary">La fiche personnalisée sera déclarative : résolution à la table, emplacement à corriger séparément. La version native peut être restaurée.</p>
+ ${field('name','Nom du sort',`required maxlength="100" value="${val('name')}"`)}
+ <div class="data-grid">${field('level','Niveau',`type="number" required min="0" max="9" value="${sp?.level??0}"`)}${select('time','Type',[['action','Action'],['bonus','Action bonus'],['reaction','Réaction'],['rituel','Rituel']],sp?.time??'action')}</div>
+ ${field('school','École',`value="${val('school')}"`)}${field('range','Portée',`value="${val('range')}"`)}${field('components','Composantes',`value="${val('components')}"`)}${field('duration','Durée',`value="${val('duration')}"`)}${field('targets','Cibles / conditions',`value="${val('targets')}"`)}
+ ${check('concentration','Concentration',sp?.concentration)}
+ <label class="field">Règles de résolution, jets/DD et effets<textarea name="notes" maxlength="2000">${val('notes')}</textarea></label>
+ ${field('source','Source / règle de référence',`value="${val('source')}"`)}
+ `,f=>{go('mrc-spell',{id:sp?.id,name:f.get('name'),level:directNumber(f,'level'),time:f.get('time'),school:f.get('school'),range:f.get('range'),components:f.get('components'),duration:f.get('duration'),targets:f.get('targets'),concentration:f.has('concentration'),notes:f.get('notes'),source:f.get('source')});},'Enregistrer');
+}
 function prepare(){
  const s=state();
- open('Préparation du grimoire',`<p class="summary">Modifie ta liste après un repos long. Limite : 13 sorts à emplacement.</p><div class="data-grid">${spells.filter(x=>x.level).map(x=>check(x.id,x.name,s.prepared.includes(x.id))).join('')}</div>${check('rested','Je viens de terminer un repos long.')}`,f=>{
+ open('Préparation du grimoire',`<p class="summary">Modifie ta liste après un repos long. Limite : 13 sorts à emplacement.</p><div class="data-grid">${grimoire().filter(x=>x.level).map(x=>check(escape(x.id),escape(x.name),s.prepared.includes(x.id))).join('')}</div>${check('rested','Je viens de terminer un repos long.')}`,f=>{
   if(!f.has('rested'))throw Error('Confirme le repos long.');
-  go('prepare',{ids:spells.filter(x=>x.level&&f.has(x.id)).map(x=>x.id)});
+  go('prepare',{ids:grimoire().filter(x=>x.level&&f.has(x.id)).map(x=>x.id)});
  });
 }
 function gear(id){
@@ -504,7 +599,7 @@ function action(cmd,id){
  const s=state();
  switch(cmd){
  case 'close':dialog.close();break;
- case 'tab':if(tab!==id){++lastNotice;clearTimeout(cleanup);stage?.stop();ribbon.hidden=true;window.CompanionResultFocus?.hide();}tab=id;render();break;
+ case 'tab':if(dialog.open)dialog.close();if(tab!==id){++lastNotice;clearTimeout(cleanup);stage?.stop();ribbon.hidden=true;window.CompanionResultFocus?.hide();}tab=id;render();break;
  case 'filter':filter=id;render();break;
  case 'favorite':store.run('favorite',{id});break;
  case 'resume-attack':resumeAttack();break;
@@ -527,6 +622,26 @@ function action(cmd,id){
   if(rows?.children.length>1)rows.lastElementChild.remove();
   break;
  }
+ case 'mrc-plus':adjustPool(id,1);break;
+ case 'mrc-minus':adjustPool(id,-1);break;
+ case 'mrc-edit':mrcEdit();break;
+ case 'mrc-pool-edit':mrcPoolEdit(id);break;
+ case 'mrc-resource':mrcResource(id);break;
+ case 'mrc-remove-resource':open('Supprimer cette ressource ?', '<p>Cette opération retire sa définition et sa valeur.</p>',()=>{go('mrc-resource-remove',{id,confirm:true});mrcEdit();return false;},'Supprimer');break;
+ case 'mrc-ac':mrcAC();break;
+ case 'mrc-movement':mrcMovement();break;
+ case 'mrc-economy':mrcEconomy();break;
+ case 'mrc-economy-toggle':go('mrc-economy',{key:id,available:!s.economy[id]});mrcEconomy();break;
+ case 'mrc-death':mrcDeath();break;
+ case 'mrc-recovery':mrcRecovery();break;
+ case 'mrc-locks':mrcLocks();break;
+ case 'mrc-concentration':mrcConcentration();break;
+ case 'mrc-effect':mrcEffect(id);break;
+ case 'mrc-book':mrcBook();break;
+ case 'mrc-spell':mrcSpell(id);break;
+ case 'mrc-remove-spell':open('Retirer ce sort ?', '<p>La préparation et les favoris associés sont retirés. L’historique est conservé.</p>',()=>go('mrc-spell-remove',{id,confirm:true}),'Retirer');break;
+ case 'mrc-native-spell':open('Restaurer la fiche native ?', '<p>La définition personnalisée sera remplacée par la fiche initiale.</p>',()=>go('mrc-spell-native',{id,confirm:true}),'Restaurer');break;
+ case 'mrc-retry':if(store.retry())message('Sauvegarde','État enregistré sur cet appareil.');else message('Sauvegarde indisponible',store.warning());break;
  case 'health':health();break;
  case 'settings':settings();break;
  case 'connect':connection();break;
@@ -627,3 +742,4 @@ network=tableClient({store,portrait:new URL('./assets/embleme.webp',location.hre
 store.subscribe(render);
 render();network.resume();
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./service-worker.js',{updateViaCache:'none'}).catch(()=>{});
+

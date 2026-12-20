@@ -132,3 +132,13 @@
 @keyframes foof-arcane-shade{0%,100%{opacity:0}20%{opacity:.4}55%{opacity:.25}}
 
 .paper .spell-source{display:inline-flex;align-items:center;min-height:44px;color:inherit;text-underline-offset:.18em}
+
+
+/* MRC v1.1 — corrections tactiles, même identité Observatoire */
+.mrc-row{display:grid;grid-template-columns:minmax(0,1fr) 44px minmax(36px,auto) 44px;align-items:center;gap:4px;padding-block:2px;border-bottom:1px solid var(--line);font-size:12px}
+.mrc-row>span{overflow-wrap:anywhere;color:#f5ead8}.mrc-row output{text-align:center;font-variant-numeric:tabular-nums;font-weight:700;color:var(--key)}
+.mrc-step{min-width:44px;min-height:44px;border:1px solid var(--line);border-radius:8px;background:#281a38;color:#f5ead8;font-size:21px}
+.mrc-step:disabled{opacity:.35;cursor:not-allowed}.mrc-resources{margin-top:12px}.mrc-resources>button{margin-top:5px;width:100%}.mrc-advanced{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.mrc-advanced button{min-height:44px;overflow-wrap:anywhere}
+.stat button{min-height:44px}.stat{height:auto;min-height:75px}
+.paper .buttons .quiet{color:#2e2330;border-color:#96755f}.paper .detail-text{color:#4d3347}.modal textarea{min-height:110px}
+[data-rpg-economy-glow="reaction"],.turn-resource[data-id="reaction"]{--rpg-economy-color:#E879F9}

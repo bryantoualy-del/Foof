@@ -1,0 +1,8 @@
+# Foof Houn — MRC v1.1 (branche de recette)
+
+Baseline: `4245b934687a435ead5f372550b87d198892313f`. Normes: RPG-Connect/docs/standards-v1.1-mrc.
+- MRC-01 : correction rapide N1–4, PV, PV temp., DV et réserves personnalisées. Édition avancée valeurs/max, CA base/surcharge, vitesse/mouvement, économie, états/épuisement, JdS mort à 0 PV, restauration arcanique, restrictions de cibles, concentration et effets manuels. Les automatisations natives et leurs limites demeurent; correction séparée.
+- MRC-02 : grimoire dynamique avec ID stable, description, niveau, type, école, portée, composantes, durée, cibles, concentration, notes de résolution et source. Tout sort personnalisé devient déclaratif, résolution manuelle, sans lancer/débit/FX automatique. Restaurer la version native si souhaité. La préparation garde la limite de 13 et le parcours de repos long; les emplacements du magicien niv. 8 restent N1–4. Retrait/modification d’un sort actif bloqué.
+- MRC-03 : contrôles rapides 44 px, panneau avancé et DA Observatoire conservée. Tablette réelle, rendu Safari et 1180×820 **NON TESTÉS** ici.
+- MRC-04 : migration v1→v2 dans la clé historique, stockage local, undo immédiat, retry en cas de quota, conflit entre onglets rejeté; publication tactique native uniquement, pas de fuite des slots/grimoire/ressources. PWA cache révisé. Guidé non applicable dans Foof. Session réelle Encounter, perte ACK, redémarrage serveur restent NON TESTÉS.
+- MRC-05 : `npm test` (21 tests historiques + 9 tests MRC, 30 PASS), `node --check` sur JS modifiés. Couverture réseau réel / tablette et validation graphique encore à exécuter. Ne pas déclarer conformité complète tant que critères critiques non testés.

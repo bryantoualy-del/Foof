@@ -1,6 +1,6 @@
 const scope=new URL(self.registration.scope);
 const cachePrefix='foof-observatoire:'+scope.pathname+':';
-const CACHE=cachePrefix+'v1.2.4';
+const CACHE=cachePrefix+'v1.2.5-mrc';
 const indexURL=new URL('index.html',scope);
 const SHELL=[
  "./assets/sorts/absorption.webp",
@@ -43,6 +43,7 @@ const SHELL=[
  "./index.html",
  "./manifest.webmanifest",
  "./moteur.js",
+ "./mrc-core.js",
  "./observatoire.css",
  "./rpg-visual-types.js",
  "./assets/OFL-Cormorant.txt",
@@ -100,3 +101,4 @@ self.addEventListener('fetch',event=>{
  if(!SHELL.some(entry=>new URL(entry,self.registration.scope).href===path))return;
  event.respondWith(caches.open(CACHE).then(cache=>cache.match(path)).then(cached=>cached??fetch(request)));
 });
+

@@ -1,4 +1,6 @@
 import {identity, spellById, spells, slotMax, startingGear, techniques, elements, statusList} from './catalogue.js';
+import './mrc-core.js';
+const {updatePool,bounded}=globalThis.RPGMRC;
 
 export const key='foof-houn.sauvegarde.v1';
 export const mod=n=>(n<0?'−':'+')+Math.abs(n);
@@ -7,21 +9,38 @@ const require=(valid,message)=>{if(!valid)throw Error(message);};
 const whole=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
 const label=v=>String(v??'').trim().slice(0,100);
 const blocked=new Set(['Incapable d’agir','Neutralisé','Inconscient','Paralysé','Pétrifié','Étourdi']);
-const economy=()=>({action:true,bonus:true,reaction:true,movement:speed});
+const movementSpeed=s=>(s?.speed??speed)/(s?.exhaustion>=2?2:1);
+const economy=s=>({action:true,bonus:true,reaction:true,movement:movementSpeed(s)});
 export function initial(){
- return {version:1,revision:0,turn:1,closed:false,economy:economy(),hp:42,max:42,temp:0,hitDice:8,slots:[...slotMax],statuses:[],
+ return {version:2,revision:0,turn:1,closed:false,economy:economy(),hp:42,max:42,temp:0,hitDice:8,hitDiceMax:8,slots:[...slotMax],slotCaps:[...slotMax],acBase:10,acAdjustment:0,speed,resources:[],spellEdits:{},removedSpells:[],statuses:[],
  exhaustion:0,inspiration:false,death:{success:0,fail:0},concentration:null,checks:[],effects:[],gaze:null,locks:{regard:[],instinct:[]},
  recoveryUsed:false,recoveryOpen:false,time:0,teleAbility:null,handKnown:null,style:'normal',initiative:null,
  targets:[],targetId:null,prepared:spells.filter(s=>s.level).map(s=>s.id),gear:startingGear.map((name,i)=>({id:String(i),name,qty:name==='Parchemin'?10:1})),
  notes:'',history:[],reduce:false,favorites:[],pendingAttack:null,tableTurns:{},tableKeys:[],endedKeys:[],initiativeKeys:[]};
 }
+export function spellCatalog(s){
+ return [...spells.map(sp=>s.spellEdits?.[sp.id]??sp),...Object.values(s.spellEdits??{}).filter(sp=>!spellById[sp.id])].filter(sp=>!s.removedSpells?.includes(sp.id));
+}
+export const lookupSpell=(s,id)=>spellCatalog(s).find(sp=>sp.id===id);
 export function decode(raw){
  const s=typeof raw==='string'?JSON.parse(raw):raw;
- require(s?.version===1&&whole(s.revision,0,Number.MAX_SAFE_INTEGER)&&whole(s.hp,0,999)&&whole(s.max,1,999)&&s.hp<=s.max&&whole(s.temp,0,999)&&s.slots?.length===5&&s.slots.every((n,i)=>whole(n,0,slotMax[i])),'Sauvegarde incompatible.');
+ require([1,2].includes(s?.version)&&whole(s.revision,0,Number.MAX_SAFE_INTEGER)&&whole(s.hp,0,999)&&whole(s.max,1,999)&&s.hp<=s.max&&whole(s.temp,0,999),'Sauvegarde incompatible.');
  require(['effects','statuses','history','targets','prepared','gear','checks','tableKeys','endedKeys','initiativeKeys'].every(k=>Array.isArray(s[k]))&&s.economy&&s.locks&&s.death,'Sauvegarde incomplète.');
- return {...initial(),...s};
+ const next={...initial(),...s,version:2};
+ require(next.slotCaps.length===5&&next.slotCaps[0]===0&&next.slotCaps.every(n=>whole(n,0,99))&&next.slots?.length===5&&next.slots.every((n,i)=>whole(n,0,next.slotCaps[i])),'Emplacements invalides.');
+ require(whole(next.hitDiceMax,0,99)&&whole(next.hitDice,0,next.hitDiceMax)&&whole(next.acBase,0,99)&&whole(next.acAdjustment,-99,99)&&Number.isFinite(next.speed)&&next.speed>=0&&next.speed<=999,'Ressources invalides.');
+ require(Array.isArray(next.resources)&&Array.isArray(next.removedSpells)&&next.spellEdits&&typeof next.spellEdits==='object'&&Object.entries(next.spellEdits).every(([id,x])=>(Object.hasOwn(spellById,id)||/^mrc-[0-9a-f-]{36}$/i.test(id))&&x.id===id&&x.manualOnly===true&&typeof x.name==='string'&&whole(x.level,0,9)),'Grimoire invalide.');
+ require(next.resources.every(x=>typeof x.id==='string'&&/^[0-9a-f-]{36}$/i.test(x.id)&&typeof x.name==='string'&&whole(x.max,0,999)&&whole(x.current,0,x.max)),'Ressources personnalisées invalides.');
+ const spellFields=['id','name','school','range','components','duration','targets','notes','source'];
+ for(const [id,x] of Object.entries(next.spellEdits)){
+  require(spellFields.every(k=>typeof x[k]==='string')&&['action','bonus','reaction','rituel'].includes(x.time)&&typeof x.concentration==='boolean','Fiche personnalisée invalide.');
+  next.spellEdits[id]={...Object.fromEntries(spellFields.map(k=>[k,x[k]])),level:x.level,time:x.time,concentration:x.concentration,kind:'manual',manualOnly:true};
+ }
+ require(next.resources.length<=100&&Object.keys(next.spellEdits).length<=150,'Sauvegarde trop volumineuse.');
+ require(next.prepared.every(id=>lookupSpell(next,id)?.level>0)&&new Set(next.prepared).size<=identity.prepared,'Préparation invalide.');
+ return next;
 }
-export const armor=s=>10+(s.effects.some(e=>e.id==='armure'&&e.target==='self')?3:0)+(s.effects.some(e=>e.id==='bouclier')?5:0);
+export const armor=s=>Math.max(0,(s.acBase??10)+(s.acAdjustment??0)+(s.effects.some(e=>e.id==='armure'&&e.target==='self')?3:0)+(s.effects.some(e=>e.id==='bouclier')?5:0));
 export const disabled=s=>s.hp<=0||s.death.fail>=3||s.statuses.some(x=>blocked.has(x));
 export const concentrationDC=damage=>Math.max(10,Math.floor(damage/2));
 function clearConcentration(s){
@@ -109,7 +128,7 @@ function damage(s,p){
  return logged(s,'Dégâts reçus',`${amount} ${type||'dégâts'} · ${detail}`,'',[{type,damage:amount,detail}]);
 }
 function cast(s,p,rng){
- const spell=spellById[p.id];require(spell,'Sort inconnu.');
+ const spell=lookupSpell(s,p.id);require(spell&&!spell.manualOnly,'Sort inconnu ou à résolution manuelle.');
  const l=spell.level?Number(p.level):0;
  if(spell.level){require(s.prepared.includes(spell.id),'Prépare ce sort après un repos long.');require(whole(l,spell.level,4)&&s.slots[l]>0,'Emplacement indisponible.');}
  if(spell.concentration&&s.concentration)require(p.replace,'Confirme le remplacement de la concentration.');
@@ -252,14 +271,14 @@ function closeTurn(s){
  s.effects=s.effects.filter(e=>!e.endTurn||e.endTurn>s.turn);
 }
 function nextTurn(s){
- closeTurn(s);s.pendingAttack=null;s.turn++;s.closed=false;s.economy=economy();s.economy.movement=speed/(s.exhaustion>=2?2:1);
+ closeTurn(s);s.pendingAttack=null;s.turn++;s.closed=false;s.economy=economy(s);
  clock(s,6);s.effects=s.effects.filter(e=>!e.startTurn||e.startTurn>s.turn);
 }
 function apply(s,type,p,rng){
  switch(type){
  case 'prepare-attack':{
   require(!s.pendingAttack,'Reprends ou annule le jet en attente.');
-  require(p.id==='trait'||p.id==='staff','Attaque inconnue.');
+  require(p.id==='staff'||p.id==='trait'&&!lookupSpell(s,'trait')?.manualOnly&&lookupSpell(s,'trait'),'Attaque inconnue ou manuelle.');
   const reaction=p.id==='staff'&&!!p.reaction;
   const reason=economyReason(s,reaction?'reaction':'action');
   require(!reason,reason);
@@ -284,13 +303,13 @@ function apply(s,type,p,rng){
   return strike(s,payload,rng);
  }
  case 'favorite':
-  require(spellById[p.id],'Sort inconnu.');
+  require(lookupSpell(s,p.id),'Sort inconnu.');
   s.favorites=s.favorites.includes(p.id)?s.favorites.filter(id=>id!==p.id):[...s.favorites,p.id];
   return null;
  case 'cast':return cast(s,p,rng);
  case 'technique':return technique(s,p,rng);
  case 'weapon':require(['hit','miss','critical'].includes(p.verdict),'Indique la décision de touche.');spend(s,p.reaction?'reaction':'action');return strike(s,p,rng);
- case 'basic':spend(s,'action');if(p.id==='Course')s.economy.movement+=speed/(s.exhaustion>=2?2:1);return logged(s,p.id,label(p.note)||'Action dépensée');
+ case 'basic':spend(s,'action');if(p.id==='Course')s.economy.movement+=movementSpeed(s);return logged(s,p.id,label(p.note)||'Action dépensée');
  case 'move':require(!s.closed&&!disabled(s)&&!s.statuses.some(x=>['Agrippé','Entravé'].includes(x))&&Number.isFinite(p.meters)&&p.meters>0&&p.meters<=s.economy.movement,'Déplacement indisponible.');s.economy.movement-=p.meters;if(p.breakGaze)removeGaze(s);return logged(s,'Déplacement',p.meters+' m');
  case 'damage':return damage(s,p);
  case 'heal':require(whole(p.amount,0,999)&&s.death.fail<3,'Soin invalide ou personnage mort.');s.hp=Math.min(s.max,s.hp+p.amount);if(s.hp)s.death={success:0,fail:0};return logged(s,'Soin',s.hp+'/'+s.max+' PV');
@@ -358,16 +377,95 @@ function apply(s,type,p,rng){
  }
  case 'recovery':{
   const plan=p.plan??[];require(s.recoveryOpen&&!s.recoveryUsed,'Restauration indisponible.');
-  require(plan.length===4&&plan.every((n,i)=>whole(n,0,slotMax[i+1]-s.slots[i+1])),'Choisis des emplacements dépensés.');
+  require(plan.length===4&&plan.every((n,i)=>whole(n,0,s.slotCaps[i+1]-s.slots[i+1])),'Choisis des emplacements dépensés.');
   const cost=plan.reduce((sum,n,i)=>sum+n*(i+1),0);require(cost>0&&cost<=4,'Récupération limitée à quatre niveaux cumulés.');
   plan.forEach((n,i)=>s.slots[i+1]+=n);s.recoveryUsed=true;s.recoveryOpen=false;
   return logged(s,'Restauration arcanique',cost+' niveaux récupérés');
  }
- case 'long':require(s.hp>0&&s.death.fail<3,'Un repos long requiert au moins 1 PV.');clock(s,28800);clearConcentration(s);removeGaze(s);s.effects=s.effects.filter(e=>e.expires>s.time);s.hp=s.max;s.temp=0;s.hitDice=Math.min(8,s.hitDice+4);s.slots=[...slotMax];s.recoveryUsed=false;s.recoveryOpen=false;s.locks={regard:[],instinct:[]};if(p.supplies)s.exhaustion=Math.max(0,s.exhaustion-1);s.economy=economy();s.closed=false;return logged(s,'Repos long','PV, emplacements et jusqu’à quatre dés de vie récupérés.');
+ case 'long':require(s.hp>0&&s.death.fail<3,'Un repos long requiert au moins 1 PV.');clock(s,28800);clearConcentration(s);removeGaze(s);s.effects=s.effects.filter(e=>e.expires>s.time);s.hp=s.max;s.temp=0;s.hitDice=Math.min(s.hitDiceMax,s.hitDice+4);s.slots=[...s.slotCaps];s.recoveryUsed=false;s.recoveryOpen=false;s.locks={regard:[],instinct:[]};if(p.supplies)s.exhaustion=Math.max(0,s.exhaustion-1);s.economy=economy(s);s.closed=false;return logged(s,'Repos long','PV, emplacements et jusqu’à quatre dés de vie récupérés.');
  case 'time':require(whole(p.seconds,1,86400),'Durée invalide.');clock(s,p.seconds);return logged(s,'Temps écoulé',p.seconds+' s');
  case 'settings':s.teleAbility=['INT','SAG','CHA'].includes(p.ability)?p.ability:null;s.handKnown=p.handKnown==='yes'?true:p.handKnown==='no'?false:null;s.reduce=!!p.reduce;s.style=['normal','adv','dis','manual'].includes(p.style)?p.style:'normal';return null;
  case 'inspiration':s.inspiration=!!p.active;return null;
- case 'prepare':require(p.ids.every(id=>spellById[id]?.level>0)&&new Set(p.ids).size<=13,'Liste de préparation invalide.');s.prepared=[...new Set(p.ids)];return logged(s,'Grimoire préparé',s.prepared.length+' sorts préparés (après repos long)');
+ case 'mrc-economy':{require(['action','bonus','reaction'].includes(p.key)&&typeof p.available==='boolean','Économie invalide.');require(!s.pendingAttack||p.key!==(s.pendingAttack.reaction?'reaction':'action'),'Reprends ou annule le jet avant correction.');s.economy[p.key]=p.available;return logged(s,'Économie ajustée',p.key);}
+ case 'mrc-pool':{
+   const kind=p.kind,patch={},options={limit:kind==='hp'||kind==='resource'?999:99};
+   if(p.current!==undefined)patch.current=p.current;if(p.max!==undefined)patch.max=p.max;
+   if(kind==='hp'){
+    const next=updatePool({current:s.hp,max:s.max},patch,options);require(next.max>0,'PV maximum doit être positif.');s.hp=next.current;s.max=next.max;
+    if(s.hp)s.death={success:0,fail:0};loseConcentrationForState(s);
+   }else if(kind==='slot'){
+    require(whole(p.level,1,4),'Niveau d’emplacement invalide.');
+    const next=updatePool({current:s.slots[p.level],max:s.slotCaps[p.level]},patch,options);
+    s.slots[p.level]=next.current;s.slotCaps[p.level]=next.max;
+   }else if(kind==='hitDice'){
+    const next=updatePool({current:s.hitDice,max:s.hitDiceMax},patch,options);s.hitDice=next.current;s.hitDiceMax=next.max;
+   }else if(kind==='resource'){
+    const row=s.resources.find(r=>r.id===p.id);require(row,'Ressource inconnue.');Object.assign(row,updatePool(row,patch,options));
+   }else if(kind==='temp'){require(p.max===undefined,'Pas de plafond de PV temporaires.');s.temp=bounded(p.current,0,999,'PV temporaires');}
+   else throw Error('Ressource inconnue.');
+   return logged(s,'Correction manuelle',kind==='slot'?'Emplacement N'+p.level:kind);
+ }
+ case 'mrc-resource':{
+   const id=p.id||crypto.randomUUID(),name=label(p.name);require(name&&/^[0-9a-f-]{36}$/i.test(id),'Nom ou identifiant de ressource invalide.');
+   const prev=s.resources.find(r=>r.id===id);require(prev||s.resources.length<100,'Trop de ressources.');
+   const next=updatePool(prev??{current:0,max:0},{current:p.current,max:p.max},{limit:999});
+   s.resources=s.resources.filter(r=>r.id!==id).concat({id,name,...next});return logged(s,'Ressource ajustée',name);
+ }
+ case 'mrc-resource-remove':require(p.confirm,'Confirme la suppression.');s.resources=s.resources.filter(r=>r.id!==p.id);return logged(s,'Ressource supprimée','Correction manuelle');
+ case 'mrc-ac':s.acBase=bounded(p.base,0,99,'CA de base');s.acAdjustment=bounded(p.adjustment,-99,99,'Bonus / malus manuel');return logged(s,'CA ajustée',String(armor(s)));
+ case 'mrc-movement':{
+   require(Number.isFinite(p.current)&&p.current>=0&&p.current<=999,'Déplacement invalide.');
+   if(p.speed!==undefined){require(Number.isFinite(p.speed)&&p.speed>=0&&p.speed<=999,'Vitesse invalide.');s.speed=p.speed;}
+   s.economy.movement=p.current;return logged(s,'Déplacement ajusté',p.current+' m');
+ }
+ case 'mrc-death':{
+   require(s.hp===0,'Les sauvegardes contre la mort ne sont actives qu’à 0 PV.');
+   const success=bounded(p.success,0,3,'Succès'),fail=bounded(p.fail,0,3,'Échecs');require(success<3||fail<3,'Résultat incompatible.');s.death={success,fail};return logged(s,'JdS mort ajustés',success+' réussites / '+fail+' échecs');
+ }
+ case 'mrc-recovery':{
+   require(typeof p.used==='boolean'&&typeof p.open==='boolean'&&!(p.used&&p.open),'Restauration incohérente.');s.recoveryUsed=p.used;s.recoveryOpen=p.open;return logged(s,'Restauration arcanique ajustée','État de disponibilité');
+ }
+ case 'mrc-locks':{
+   const updates=p.locks??{[p.kind]:p.ids};
+   require(Object.keys(updates).length>0&&Object.entries(updates).every(([k,ids])=>['regard','instinct'].includes(k)&&Array.isArray(ids)&&ids.length<=100),'Cibles invalides.');
+   for(const [k,ids] of Object.entries(updates))s.locks[k]=[...new Set(ids.map(label).filter(Boolean))];return logged(s,'Restrictions de cibles ajustées',Object.keys(updates).join(', '));
+ }
+ case 'mrc-concentration':{
+   require(!disabled(s),'Concentration indisponible.');
+   const name=label(p.name),seconds=bounded(p.seconds,1,86400,'Durée restante');
+   require(name,'Nom de concentration requis.');
+   if(s.concentration&&p.edit===true){s.concentration.name=name;s.concentration.expires=s.time+seconds;for(const e of s.effects.filter(e=>e.instance===s.concentration.instance))e.expires=s.concentration.expires;}
+   else{require(!s.concentration||p.replace===true,'Confirme le remplacement de la concentration.');clearConcentration(s);s.concentration={name,id:'mrc-manual',instance:crypto.randomUUID(),expires:s.time+seconds,targets:[]};}
+   return logged(s,'Concentration ajustée',name);
+ }
+ case 'mrc-effect':{
+   const name=label(p.name),seconds=bounded(p.seconds,1,86400,'Durée restante');require(name,'Nom d’effet requis.');
+   if(p.key){const e=s.effects.find(e=>e.key===p.key);require(e&&!e.instance&&e.key!==s.gaze?.key,'Corrige une concentration ou un Regard actif depuis son contrôle dédié.');e.name=name;e.expires=s.time+seconds;}
+   else effect(s,'mrc-manual','self',name,{expires:s.time+seconds});
+   return logged(s,'Effet ajusté',name);
+ }
+ case 'mrc-spell':{
+   const id=p.id||'mrc-'+crypto.randomUUID(),prior=lookupSpell(s,id);
+   require(!p.id||prior,'Sort introuvable.');require(!prior||!(s.concentration?.id===id||s.pendingAttack?.id===id||s.effects.some(e=>e.id===id)),'Termine ou annule l’effet / le jet actif avant modification.');
+   const name=label(p.name),level=bounded(p.level,0,9,'Niveau');require(name&&['action','bonus','reaction','rituel'].includes(p.time),'Sort invalide.');
+   require(prior||Object.keys(s.spellEdits).length<150,'Trop de sorts personnalisés.');
+   s.spellEdits[id]={id,name,level,time:p.time,school:label(p.school)||'Non renseignée',range:label(p.range)||'Non renseignée',components:label(p.components)||'Non renseignées',duration:label(p.duration)||'Non renseignée',targets:label(p.targets)||'À confirmer',concentration:!!p.concentration,notes:String(p.notes??'').slice(0,2000),source:label(p.source),kind:'manual',manualOnly:true};
+   if(!level)s.prepared=s.prepared.filter(x=>x!==id);
+   return logged(s,'Grimoire modifié',name+' · résolution manuelle');
+ }
+ case 'mrc-spell-remove':{
+   const id=p.id;require(p.confirm&&lookupSpell(s,id),'Confirme le retrait du sort.');
+   require(s.concentration?.id!==id&&s.pendingAttack?.id!==id&&!s.effects.some(e=>e.id===id),'Termine ou annule l’effet / le jet actif avant retrait.');
+   s.removedSpells=[...new Set([...s.removedSpells,id])];delete s.spellEdits[id];s.prepared=s.prepared.filter(x=>x!==id);s.favorites=s.favorites.filter(x=>x!==id);
+   return logged(s,'Sort retiré',id);
+ }
+ case 'mrc-spell-native':{
+   const id=p.id;require(spellById[id]&&p.confirm,'Confirme la restauration du sort natif.');
+   require(s.concentration?.id!==id&&s.pendingAttack?.id!==id&&!s.effects.some(e=>e.id===id),'Termine ou annule l’effet / le jet actif avant restauration.');
+   delete s.spellEdits[id];s.removedSpells=s.removedSpells.filter(x=>x!==id);if(!spellById[id].level)s.prepared=s.prepared.filter(x=>x!==id);
+   return logged(s,'Sort natif restauré',spellById[id].name);
+ }
+ case 'prepare':require(p.ids.every(id=>lookupSpell(s,id)?.level>0)&&new Set(p.ids).size<=identity.prepared,'Liste de préparation invalide.');s.prepared=[...new Set(p.ids)];return logged(s,'Grimoire préparé',s.prepared.length+' sorts préparés (après repos long)');
  case 'target':{
   require(label(p.name),'Nom de cible requis.');
   const id=p.id||crypto.randomUUID(), target={id,name:label(p.name),distance:Number.isFinite(p.distance)?p.distance:null};
@@ -390,16 +488,23 @@ export function transition(state,type,payload={},rng=die){
  s.revision++;return {state:s,result};
 }
 export function openStore(storage){
- let state=initial(),warning='',previous=null;
- try{const raw=storage.getItem(key);if(raw)state=decode(raw);}catch{warning='Sauvegarde locale illisible. Exporte tes données avant de les remplacer.';}
+ let state=initial(),warning='',previous=null,savedRaw=null,dirty=false;
+ try{savedRaw=storage.getItem(key);if(savedRaw)state=decode(savedRaw);}catch{warning='Sauvegarde locale illisible. Exporte tes données avant de les remplacer.';}
  const listeners=new Set(), notify=()=>{for(const listener of listeners)listener(state);};
- function write(next){try{storage.setItem(key,JSON.stringify(next));warning='';}catch{warning='Sauvegarde indisponible · exporte avant de fermer.';}state=next;notify();}
+ function write(next,{force=false}={}){
+  try{
+   if(!force&&storage.getItem(key)!==savedRaw)throw Error('Conflit de sauvegarde · recharge cet onglet ou exporte avant de continuer.');
+   const raw=JSON.stringify(next);storage.setItem(key,raw);savedRaw=raw;warning='';dirty=false;
+  }catch(e){if(String(e?.message).startsWith('Conflit de sauvegarde')){warning=e.message;notify();throw e;}warning='Sauvegarde indisponible · réessaie ou exporte avant de fermer.';dirty=true;}
+  state=next;notify();
+ }
  return {
-  getState:()=>state, warning:()=>warning,
+  getState:()=>state, warning:()=>warning, dirty:()=>dirty,
+  retry(){write(state);return !dirty;},
   subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
   run(type,p){const out=transition(state,type,p);if(!out.replay){previous=state;write(out.state);}return out;},
   canUndo:()=>Boolean(previous&&state.pendingAttack?.operation===previous.pendingAttack?.operation&&JSON.stringify(state.tableKeys)===JSON.stringify(previous.tableKeys)&&JSON.stringify(state.endedKeys)===JSON.stringify(previous.endedKeys)&&JSON.stringify(state.initiativeKeys)===JSON.stringify(previous.initiativeKeys)),
   undo(){require(this.canUndo(),'Cette opération ne peut plus être annulée.');const next={...previous,revision:state.revision+1};previous=null;write(next);},
-  import(raw){const next=decode(raw);previous=null;write({...next,revision:Math.max(state.revision,next.revision)+1});}
+  import(raw){const next=decode(raw);previous=null;write({...next,revision:Math.max(state.revision,next.revision)+1},{force:true});}
  };
 }
