@@ -133,6 +133,15 @@ function cast(s,p,rng){
  if(spell.level){require(s.prepared.includes(spell.id),'Prépare ce sort après un repos long.');require(whole(l,spell.level,4)&&s.slots[l]>0,'Emplacement indisponible.');}
  if(spell.concentration&&s.concentration)require(p.replace,'Confirme le remplacement de la concentration.');
  spend(s,spell.time);if(l)s.slots[l]--;
+ if(p.areaPreview){
+  require(['boule','mains'].includes(spell.id)&&!spell.concentration,'Sort de zone indisponible.');
+  const [count,faces]=spec(spell,l);
+  const dice=rolls(count,faces,rng);
+  const failure=total(dice), success=spell.half?Math.floor(failure/2):0;
+  const formula=`${count}d${faces}`;
+  return {...logged(s,spell.name,`JdS ${spell.ability} · DD ${identity.dc} · Échec ${failure} · Réussite ${success} · ${spell.element}`,spell.id),
+   area:{id:crypto.randomUUID(),level:l,ability:spell.ability,dc:identity.dc,type:spell.element,dice,formula,failure,success,notes:spell.notes}};
+ }
  const selection=(p.targets??[]).map(t=>({...t,name:label(t.name),id:label(t.id||t.name)})).filter(t=>t.name&&t.id);
  const targets=[...new Map(selection.map(t=>[t.id,t])).values()];
  if(spell.extraTarget)require(targets.length<=1+l-spell.level,'Trop de cibles pour cet emplacement.');

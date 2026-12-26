@@ -193,3 +193,20 @@ test('Les dés physiques sociaux respectent avantage et désavantage sans relanc
  assert.throws(()=>transition(initial(),'roll',{kind:'test',mode:'adv',dice:[4]}),/chaque dé/);
  assert.throws(()=>transition(initial(),'roll',{kind:'test',mode:'normal',dice:[21]}),/entre 1 et 20/);
 });
+
+test('Les sorts de zone produisent deux potentiels après un seul jet et un seul débit',()=>{
+ const first=initial();
+ const fire=transition(first,'cast',{id:'boule',level:4,areaPreview:true},()=>3);
+ assert.equal(fire.result.area.dice.length,9);
+ assert.equal(fire.result.area.failure,27);
+ assert.equal(fire.result.area.success,13);
+ assert.equal(fire.result.area.ability,'DEX');
+ assert.equal(fire.result.area.type,'feu');
+ assert.equal(fire.state.slots[4],first.slots[4]-1);
+ assert.equal(fire.state.effects.length,0);
+ assert.throws(()=>transition(fire.state,'cast',{id:'boule',level:4,areaPreview:true},die),/Action utilisée/);
+ const hands=transition(first,'cast',{id:'mains',level:1,areaPreview:true},()=>5);
+ assert.equal(hands.result.area.failure,15);
+ assert.equal(hands.result.area.success,7);
+ assert.equal(first.slots[1],slotMax[1]);
+});

@@ -50,6 +50,29 @@ function showResult(result){
  stage?.stop();
  stage=null;
  window.CompanionResultFocus.hide();
+ if(result.area){
+  const show=()=>{
+   if(token!==lastNotice)return;
+   stage=null;
+   const a=result.area;
+   const transmission=view().connected?'Résultat local · transmission à Encounter indisponible.':'Mode local';
+   window.CompanionResultFocus.showStructured({
+    eventId:a.id,
+    title:`${result.title} · N${a.level} · JdS ${abilityNames[a.ability]} DD ${a.dc}`,
+    damages:[
+     {target:'Échec',type:a.type,amount:a.failure,formula:a.formula,dice:a.dice},
+     {target:'Réussite',type:a.type,amount:a.success},
+    ],
+    outcomes:[{target:transmission,verdict:a.notes}],
+   });
+  };
+  ribbon.hidden=true;
+  if(!result.fx||state().reduce||matchMedia('(prefers-reduced-motion: reduce)').matches){show();return;}
+  requestAnimationFrame(()=>{
+   if(token===lastNotice)stage=playSpellFX(result.fx,show);
+  });
+  return;
+ }
  const damages=(result.marks??[]).map(({damage,...part})=>({...part,amount:damage}));
  const title=result.verdict?`${result.title} · ${result.verdict}`:result.title;
  const structured=(damages.length||result.attack||result.outcomes||result.pool)&&window.CompanionResultFocus.showStructured({
@@ -404,7 +427,13 @@ function spellDialog(spell){
  if(spell.id==='piqure'){resolvePiqure(spell);return;}
  const s=state(), l=spell.level, available=l?s.slotCaps.flatMap((_,i)=>i>=l&&s.slots[i]>0?[[i,'Niveau '+i+' · '+s.slots[i]+' disponible(s)']]:[]):[];
  if(l&&(!available.length||!s.prepared.includes(spell.id)))throw Error(s.prepared.includes(spell.id)?'Aucun emplacement utilisable.':'Ce sort n’est pas préparé.');
- const directGroup=areaDamage.has(spell.id);
+ if(areaDamage.has(spell.id)){
+  const launch=level=>go('cast',{id:spell.id,level,areaPreview:true});
+  if(available.length===1){launch(available[0][0]);return;}
+  open(spell.name,select('level','Emplacement',available,available[0][0]),
+   f=>launch(numeric(f,'level')),'Lancer le sort');
+  return;
+ }
  const optionalGroup=spell.extraTarget&&available.some(([level])=>level>l);
  let body=`${l?select('level','Emplacement',available,available[0][0]):''}`;
  if(spell.kind==='save')body+=`<p class="spell-cost">JdS ${spell.ability} · DD ${identity.dc}</p>`;
@@ -417,11 +446,11 @@ function spellDialog(spell){
  if(spell.kind==='counter')body+=`${field('enemyLevel','Niveau du sort adverse (0 à 9)','type="number" min="0" max="9" required')}${modeForm()}`;
  if(['suggestion','presti','amis'].includes(spell.id))body+=field('note','Effet déclaré à la table','maxlength="100"');
  if(spell.id==='main')body+=check('invisible','Rendre la main invisible');
- if(spell.kind==='save')body+=directGroup?groupDecision():saveDecision(optionalGroup);
+ if(spell.kind==='save')body+=saveDecision(optionalGroup);
  open(spell.name,body,f=>{
   const castLevel=l?numeric(f,'level'):0;
   let targets=[];
-  if(directGroup||f.get('verdict')==='group')targets=readCounts(f,spell.extraTarget?1+castLevel-l:16);
+  if(f.get('verdict')==='group')targets=readCounts(f,spell.extraTarget?1+castLevel-l:16);
   else if(spell.kind==='save'){
    const result=f.get('verdict');
    if(!result)throw Error('Indique la décision de sauvegarde.');
@@ -436,7 +465,7 @@ function spellDialog(spell){
   if(spell.id==='suggestion'&&!String(f.get('note')??'').trim())throw Error('Indique la suggestion annoncée.');
   go('cast',{id:spell.id,level:castLevel,replace:f.has('replace'),eligible:f.has('eligible'),targets,
    element:f.get('element'),amount:f.get('amount'),enemyLevel:numeric(f,'enemyLevel'),mode:f.get('mode'),manual:numeric(f,'manual'),note:f.get('note'),invisible:f.has('invisible')});
- },directGroup?'Résoudre le groupe':spell.kind==='save'?null:'Lancer le sort');
+ },spell.kind==='save'?null:'Lancer le sort');
  extraForm=()=>{
   const rows=dialog.querySelector('[data-rows]');
   if(!rows)return;
