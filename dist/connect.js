@@ -19,6 +19,25 @@ export function tacticalState(s,epoch,portrait){
 export function tableClient({store,portrait='',storage,Socket=WebSocket,change=()=>{},schedule=setTimeout,cancel=clearTimeout}){
  let socket,invite,epoch=crypto.randomUUID(),last='',timer,generation=0,attempt=0,targetRevision=-1,sessionRevision=-1,sessionEpoch=null;
  const retired=new Set();
+ const outboxKey='foof-rpg-spell-outbox-v1';
+ let spellRetry;
+ let outbox=[];
+ try{
+  const saved=JSON.parse(storage?.getItem(outboxKey)??'[]');
+  if(Array.isArray(saved))outbox=saved.filter(entry=>entry?.event?.type==='spell:intent').slice(-30);
+ }catch{}
+ function persistOutbox(){
+  try{storage?.setItem(outboxKey,JSON.stringify(outbox));}catch{}
+ }
+ function flushSpellIntents(){
+  cancel(spellRetry);
+  if(!view.connected||!view.spellIntents||awaitingSession||view.session?.phase!=='fight'||!sessionEpoch)return;
+  const entries=outbox.filter(entry=>entry.endpoint===invite.endpoint&&entry.room===invite.room&&
+   entry.epoch===sessionEpoch&&entry.event.payload.combatId===view.session.combatId);
+  for(const entry of entries)send({type:'event',event:entry.event});
+  if(entries.length)spellRetry=schedule(flushSpellIntents,2000);
+ }
+
  let awaitingSession=true;
  function saveCursor(){
   try{storage?.setItem(cursorKey,JSON.stringify({endpoint:invite.endpoint,room:invite.room,
@@ -42,7 +61,7 @@ export function tableClient({store,portrait='',storage,Socket=WebSocket,change=(
  const ack=(command,result='received')=>send({type:'command-ack',id:command,result});
  const forget=()=>{try{storage?.removeItem(inviteKey);}catch{}};
  function disconnect(){
-  generation++;cancel(timer);const prior=socket;socket=null;prior?.close();invite=null;forget();view=blank();publish();
+  generation++;cancel(timer);cancel(spellRetry);const prior=socket;socket=null;prior?.close();invite=null;forget();view=blank();publish();
  }
  function sync(){
   if(!view.connected||store.dirty?.())return;
@@ -59,7 +78,14 @@ export function tableClient({store,portrait='',storage,Socket=WebSocket,change=(
   }
   if(m.type==='session-mode'&&m.payload?.mode!=='table-free'){disconnect();note('La salle a quitté le Mode Table Libre.');return;}
   if(!view.connected)return;
-  if(m.type==='table-presence'){view.gm=m.payload?.gmOnline===true;view.spellIntents=view.gm&&m.payload?.spellIntents===true;if(!view.gm){view.turnKey=null;awaitingSession=true;}note(view.gm?'Table Libre · MJ connecté':'Table Libre · MJ hors ligne');return;}
+  if(m.type==='table-presence'){view.gm=m.payload?.gmOnline===true;view.spellIntents=view.gm&&m.payload?.spellIntents===true;if(!view.gm){view.turnKey=null;awaitingSession=true;}note(view.gm?'Table Libre · MJ connecté':'Table Libre · MJ hors ligne');flushSpellIntents();return;}
+  if(m.type==='ack'&&outbox.some(entry=>entry.event.id===m.id)){
+   if(m.result!=='local-only'){
+    outbox=outbox.filter(entry=>entry.event.id!==m.id);
+    persistOutbox();
+   }
+   if(view.delivery?.id!==m.id)return;
+  }
   if(m.type==='ack'&&view.delivery?.id===m.id){view.delivery={...view.delivery,text:m.result==='local-only'?'Résultat local · transmission indisponible':'Reçu par le serveur · validation MJ distincte'};publish();return;}
   if(m.type!=='command'||m.room!==invite.room||m.characterId!==id)return;
   const e=m.event;
@@ -94,7 +120,14 @@ export function tableClient({store,portrait='',storage,Socket=WebSocket,change=(
    if(p.session&&Number.isSafeInteger(sr)&&(sr>sessionRevision||(awaitingSession&&sr===sessionRevision))){
     awaitingSession=false;sessionRevision=sr;saveCursor();
     const s=p.session, {combatId,activeParticipantId:participantId,turnStartRevision}=s;
+    const previousCombat=view.session?.combatId;
     view.session={phase:s.phase,name:String(s.activeName??''),round:s.round,combatId};
+    if(previousCombat!==combatId||outbox.length){
+     const retained=outbox.filter(entry=>entry.endpoint!==invite.endpoint||entry.room!==invite.room||
+      (entry.epoch===sessionEpoch&&entry.event.payload.combatId===combatId));
+     if(retained.length!==outbox.length){outbox=retained;persistOutbox()}
+     flushSpellIntents();
+    }
     if(s.phase==='fight'&&view.initiative){ack(view.initiative.command,'initiative-closed-by-gm');view.initiative=null;}
     view.turnKey=null;
     if(s.phase==='fight'&&!s.markerOnly&&s.activeCharacterId===id&&combatId&&participantId&&Number.isSafeInteger(turnStartRevision)&&turnStartRevision>=0){
@@ -119,6 +152,7 @@ export function tableClient({store,portrait='',storage,Socket=WebSocket,change=(
   socket.onerror=()=>{if(g===generation)note('Connexion indisponible · jeu local possible');};
   socket.onclose=event=>{
    if(g!==generation)return;
+   cancel(spellRetry);
    view.connected=false;view.gm=false;view.spellIntents=false;view.turnKey=null;view.targets=[];view.group=[];view.initiative=null;
    if(event.code>=4000){disconnect();note('Session fermée · vérifie ton invitation.');return;}
    if(view.delivery)view.delivery.text='Livraison incertaine · confirme oralement avec le MJ';
@@ -156,7 +190,17 @@ export function tableClient({store,portrait='',storage,Socket=WebSocket,change=(
   const effect=a.ability
    ?{kind:'save',ability:a.ability,dc:a.dc,damageType:a.type,failure:a.failure,success:a.success}
    :{kind:'pool',amount:result.pool.amount,duration:a.duration};
-  return event('spell:intent',{version:1,combatId:view.session.combatId,spell:result.title,level:a.level,notes:a.notes,...effect},{id:a.id});
+  if(!sessionEpoch||outbox.length>=30)return false;
+  const event={id:a.id,type:'spell:intent',characterId:id,timestamp:new Date().toISOString(),
+   payload:{version:1,combatId:view.session.combatId,spell:result.title,level:a.level,notes:a.notes,...effect}};
+  if(!outbox.some(entry=>entry.event.id===event.id)){
+   outbox.push({endpoint:invite.endpoint,room:invite.room,epoch:sessionEpoch,event});
+   persistOutbox();
+  }
+  view.delivery={id:event.id,text:'Transmission · confirmation en attente'};
+  flushSpellIntents();
+  publish();
+  return true;
  }
  return {connect,disconnect,sync,spellIntent,view:()=>({...view}),initiative,end,resume(){try{const saved=storage?.getItem(inviteKey);if(saved)connect(saved);}catch{forget();}}};
 }
