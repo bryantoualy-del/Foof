@@ -55,7 +55,7 @@ function showResult(result){
    if(token!==lastNotice)return;
    stage=null;
    const a=result.preview;
-   const transmission=view().connected?'Résultat local · transmission à Encounter indisponible.':'Mode local';
+   const transmission=result.sent?'Déclaration envoyée au MJ':view().connected?'Résultat local · transmission à Encounter indisponible.':'Mode local';
    window.CompanionResultFocus.showStructured({
     eventId:a.id,
     title:`${result.title} · N${a.level}${a.ability?` · JdS ${abilityNames[a.ability]} DD ${a.dc}`:` · ${a.duration}`}`,
@@ -95,7 +95,8 @@ function go(type,payload){
  const result=store.run(type,payload).result;
  if(store.dirty?.()){message('Correction non sauvegardée',store.warning());return result;}
  const fx=result?.fx==='trait'&&result.verdict==='Critique'?'trait-critique':result?.fx||(type==='cast'?payload.id:'');
- showResult(fx?{...result,fx}:result);
+ const sent=result?.preview?network?.spellIntent(result):false;
+ showResult(fx?{...result,fx,sent}:result);
  return result;
 }
 function open(title,body,save,cta='Valider',extra='',variant=''){
