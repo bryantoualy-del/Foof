@@ -193,3 +193,31 @@ test('Les dés physiques sociaux respectent avantage et désavantage sans relanc
  assert.throws(()=>transition(initial(),'roll',{kind:'test',mode:'adv',dice:[4]}),/chaque dé/);
  assert.throws(()=>transition(initial(),'roll',{kind:'test',mode:'normal',dice:[21]}),/entre 1 et 20/);
 });
+
+test('Les sorts de zone produisent deux potentiels après un seul jet et un seul débit',()=>{
+ const first=initial();
+ const fire=transition(first,'cast',{id:'boule',level:4,tablePreview:true},()=>3);
+ assert.equal(fire.result.preview.dice.length,9);
+ assert.equal(fire.result.preview.failure,27);
+ assert.equal(fire.result.preview.success,13);
+ assert.equal(fire.result.preview.ability,'DEX');
+ assert.equal(fire.result.preview.type,'feu');
+ assert.equal(fire.state.slots[4],first.slots[4]-1);
+ assert.equal(fire.state.effects.length,0);
+ assert.throws(()=>transition(fire.state,'cast',{id:'boule',level:4,tablePreview:true},die),/Action utilisée/);
+ const hands=transition(first,'cast',{id:'mains',level:1,tablePreview:true},()=>5);
+ assert.equal(hands.result.preview.failure,15);
+ assert.equal(hands.result.preview.success,7);
+ assert.equal(first.slots[1],slotMax[1]);
+});
+
+test('Sommeil annonce seulement la réserve et conserve la surincantation',()=>{
+ const first=initial();
+ const {result,state}=transition(first,'cast',{id:'sommeil',level:2,tablePreview:true},()=>4);
+ assert.equal(result.pool.amount,28);
+ assert.equal(result.pool.formula,'7d8');
+ assert.equal(result.preview.duration,'1 min');
+ assert.equal(result.pool.remaining,undefined);
+ assert.equal(state.effects.length,0);
+ assert.equal(state.slots[2],first.slots[2]-1);
+});

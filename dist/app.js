@@ -16,7 +16,7 @@ const socialGroups={
  ]),
 };
 const socialDice=[...socialGroups.skills,...socialGroups.abilities];
-let network, tab='Combat', active='fouet', filter='all', query='', lastNotice=0, cleanup=0, stage, submitForm, extraForm;
+let network, tab='Combat', active='fouet', filter='all', query='', lastNotice=0, cleanup=0, stage, submitForm;
 const state=()=>store.getState(), view=()=>network?.view()??{targets:[]};
 const tabs=['Combat','Grimoire','Social','Groupe','Personnage','Inventaire','Notes'];
 const damageTypes=['acide','contondant','force','feu','foudre','froid','nécrotique','perforant','poison','psychique','radiant','tonnerre','tranchant'];
@@ -50,6 +50,30 @@ function showResult(result){
  stage?.stop();
  stage=null;
  window.CompanionResultFocus.hide();
+ if(result.preview){
+  const show=()=>{
+   if(token!==lastNotice)return;
+   stage=null;
+   const a=result.preview;
+   const transmission=result.sent?'Déclaration envoyée au MJ':view().connected?'Résultat local · transmission à Encounter indisponible.':'Mode local';
+   window.CompanionResultFocus.showStructured({
+    eventId:a.id,
+    title:`${result.title} · N${a.level}${a.ability?` · JdS ${abilityNames[a.ability]} DD ${a.dc}`:` · ${a.duration}`}`,
+    pool:result.pool,
+    damages:a.ability?[
+     {target:'Échec',type:a.type,amount:a.failure,formula:a.formula,dice:a.dice},
+     {target:'Réussite',type:a.type,amount:a.success},
+    ]:undefined,
+    outcomes:[{target:transmission,verdict:a.notes}],
+   });
+  };
+  ribbon.hidden=true;
+  if(!result.fx||state().reduce||matchMedia('(prefers-reduced-motion: reduce)').matches){show();return;}
+  requestAnimationFrame(()=>{
+   if(token===lastNotice)stage=playSpellFX(result.fx,show);
+  });
+  return;
+ }
  const damages=(result.marks??[]).map(({damage,...part})=>({...part,amount:damage}));
  const title=result.verdict?`${result.title} · ${result.verdict}`:result.title;
  const structured=(damages.length||result.attack||result.outcomes||result.pool)&&window.CompanionResultFocus.showStructured({
@@ -71,14 +95,15 @@ function go(type,payload){
  const result=store.run(type,payload).result;
  if(store.dirty?.()){message('Correction non sauvegardée',store.warning());return result;}
  const fx=result?.fx==='trait'&&result.verdict==='Critique'?'trait-critique':result?.fx||(type==='cast'?payload.id:'');
- showResult(fx?{...result,fx}:result);
+ const sent=result?.preview?network?.spellIntent(result):false;
+ showResult(fx?{...result,fx,sent}:result);
  return result;
 }
 function open(title,body,save,cta='Valider',extra='',variant=''){
  const cancel=variant==='hit'?button('Annuler le jet','cancel-attack',state().pendingAttack.operation):button('Fermer','close');
  dialog.classList.toggle('hit-box',variant==='hit');
  dialog.setAttribute('aria-label',title);
- submitForm=save;extraForm=null;
+ submitForm=save;
  dialog.innerHTML=`<form><h2>${escape(title)}</h2>${body}<div class="form-error" data-error role="alert"></div><div class="buttons">${extra}${cancel}${save&&cta?`<button class="primary" type="submit">${cta}</button>`:''}</div></form>`;
  if(!dialog.open)dialog.showModal();
 }
@@ -352,10 +377,6 @@ function attackDialog(spell,opportunity=false){
  render();
  resumeAttack();
 }
-function sleepRow(index){
- return `<fieldset class="cast-target" data-index="${index}"><legend>Créature ${index+1}</legend>
- <div class="data-grid">${field('hp-'+index,'PV actuels','type="number" min="0" max="9999"')}${check('immune-'+index,'Immunisée')}</div></fieldset>`;
-}
 function resolvePiqure(spell){
  const target=announced();
  open(spell.name,`<p class="spell-cost">JdS INT · DD ${identity.dc}</p>
@@ -370,7 +391,7 @@ function resolvePiqure(spell){
    resist:f.get('defense')==='resist',vulnerable:f.get('defense')==='vulnerable'}]});
  },null);
 }
-const areaDamage=new Set(['boule','mains']);
+const tablePreviewSpells=new Set(['boule','mains','sommeil']);
 const counts=[['fail','Échecs'],['pass','Réussites'],['immune','Immunités']];
 function groupDecision(){
  const counters=counts.map(([id,label])=>`<div class="count-group">
@@ -404,45 +425,39 @@ function spellDialog(spell){
  if(spell.id==='piqure'){resolvePiqure(spell);return;}
  const s=state(), l=spell.level, available=l?s.slotCaps.flatMap((_,i)=>i>=l&&s.slots[i]>0?[[i,'Niveau '+i+' · '+s.slots[i]+' disponible(s)']]:[]):[];
  if(l&&(!available.length||!s.prepared.includes(spell.id)))throw Error(s.prepared.includes(spell.id)?'Aucun emplacement utilisable.':'Ce sort n’est pas préparé.');
- const directGroup=areaDamage.has(spell.id);
+ if(tablePreviewSpells.has(spell.id)){
+  const launch=level=>go('cast',{id:spell.id,level,tablePreview:true});
+  if(available.length===1){launch(available[0][0]);return;}
+  open(spell.name,select('level','Emplacement',available,available[0][0]),
+   f=>launch(numeric(f,'level')),'Lancer le sort');
+  return;
+ }
  const optionalGroup=spell.extraTarget&&available.some(([level])=>level>l);
  let body=`${l?select('level','Emplacement',available,available[0][0]):''}`;
  if(spell.kind==='save')body+=`<p class="spell-cost">JdS ${spell.ability} · DD ${identity.dc}</p>`;
  if(spell.concentration&&s.concentration)body+=check('replace','Remplacer la concentration sur '+escape(s.concentration.name));
  if(spell.id==='banni')body+=check('native','Originaire de ce plan',true);
- if(spell.kind==='pool')body+=`<div data-rows>${sleepRow(0)}</div><div class="buttons">${button('Retirer les derniers PV saisis','remove-target')}${button('+ Ajouter des PV','add-target')}</div>`;
  if(spell.kind==='armor')body+=check('eligible','Le bénéficiaire est consentant et sans armure.')+check('ally','Appliquer à un allié');
  if(spell.kind==='shield')body+=check('eligible','J’ai été touché ou ciblé par Projectile magique.');
  if(spell.kind==='absorb')body+=`<div class="data-grid">${select('element','Type de dégâts déclencheur',elements.map(x=>[x,x]),'feu')}${field('amount','Dégâts bruts (facultatif)','type="number" min="0" max="999"')}</div>`;
  if(spell.kind==='counter')body+=`${field('enemyLevel','Niveau du sort adverse (0 à 9)','type="number" min="0" max="9" required')}${modeForm()}`;
  if(['suggestion','presti','amis'].includes(spell.id))body+=field('note','Effet déclaré à la table','maxlength="100"');
  if(spell.id==='main')body+=check('invisible','Rendre la main invisible');
- if(spell.kind==='save')body+=directGroup?groupDecision():saveDecision(optionalGroup);
+ if(spell.kind==='save')body+=saveDecision(optionalGroup);
  open(spell.name,body,f=>{
   const castLevel=l?numeric(f,'level'):0;
   let targets=[];
-  if(directGroup||f.get('verdict')==='group')targets=readCounts(f,spell.extraTarget?1+castLevel-l:16);
+  if(f.get('verdict')==='group')targets=readCounts(f,spell.extraTarget?1+castLevel-l:16);
   else if(spell.kind==='save'){
    const result=f.get('verdict');
    if(!result)throw Error('Indique la décision de sauvegarde.');
    targets=[{...announced(),result,native:f.has('native'),modifier:numeric(f,'save-mod'),advantage:f.get('save-mode')}];
-  }else if(spell.kind==='pool'){
-   targets=[...dialog.querySelectorAll('.cast-target')].map((row,index)=>{
-    const i=row.dataset.index, immune=f.has('immune-'+i);
-    if(!immune&&!String(f.get('hp-'+i)).length)throw Error('Indique les PV ou l’immunité de la créature '+(index+1)+'.');
-    return {...announced(),name:'Créature '+(index+1),immune,hp:numeric(f,'hp-'+i)};
-   });
   }else if(spell.kind==='armor'&&f.has('ally'))targets=[{...announced(),name:'Allié'}];
   if(spell.id==='suggestion'&&!String(f.get('note')??'').trim())throw Error('Indique la suggestion annoncée.');
   go('cast',{id:spell.id,level:castLevel,replace:f.has('replace'),eligible:f.has('eligible'),targets,
    element:f.get('element'),amount:f.get('amount'),enemyLevel:numeric(f,'enemyLevel'),mode:f.get('mode'),manual:numeric(f,'manual'),note:f.get('note'),invisible:f.has('invisible')});
- },directGroup?'Résoudre le groupe':spell.kind==='save'?null:'Lancer le sort');
- extraForm=()=>{
-  const rows=dialog.querySelector('[data-rows]');
-  if(!rows)return;
-  if(rows.children.length>=16)throw Error('Limite de cibles atteinte pour ce niveau.');
-  rows.insertAdjacentHTML('beforeend',sleepRow(rows.children.length));
- };
+ },spell.kind==='save'?null:'Lancer le sort');
+
 }
 function techniqueDialog(id){
  const a=techniques[id],s=state();
@@ -614,12 +629,6 @@ function action(cmd,id){
   const current=Number(field.value);
   field.value=Math.min(Number(field.max),Math.max(0,current+(cmd==='count-up'?1:-1)));
   dialog.querySelector('[data-error]').textContent='';
-  break;
- }
- case 'add-target':extraForm?.();break;
- case 'remove-target':{
-  const rows=dialog.querySelector('[data-rows]');
-  if(rows?.children.length>1)rows.lastElementChild.remove();
   break;
  }
  case 'mrc-plus':adjustPool(id,1);break;

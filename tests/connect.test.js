@@ -63,3 +63,50 @@ test('Table Libre reprend le tour courant et ignore les commandes anciennes ou r
  snapshot(14,8);
  assert.equal(restored.getState().turn,3);
 });
+
+test('Une déclaration sans ACK est rejouée avec le même ID et seulement dans son combat',()=>{
+ const values=new Map();
+ const storage={getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
+ const room='FOOFTEST';
+ const invitation=`RPGCONNECT|ws://localhost:3000|${room}|${id}|invitation`;
+ const sent=[];
+ let socket,retry;
+ class FakeSocket{
+  constructor(){this.readyState=1;socket=this;}
+  send(text){sent.push(JSON.parse(text));}
+  close(){}
+ }
+ const receive=data=>socket.onmessage({data:JSON.stringify({v:1,...data})});
+ const ready=(combatId='fight',epoch='epoch1')=>{
+  socket.onopen();
+  receive({type:'welcome',room,protocolVersion:1,capabilities:['table-free-v5'],payload:{sessionMode:'table-free'}});
+  receive({type:'table-presence',payload:{gmOnline:true,spellIntents:true}});
+  receive({type:'command',room,characterId:id,event:{id:'session-'+combatId,type:'state:sync',characterId:id,payload:{
+   syncEpoch:epoch,groupRevision:1,session:{phase:'fight',combatId,sessionRevision:1}
+  }}});
+ };
+ const makeClient=()=>tableClient({store:openStore(storage),storage,Socket:FakeSocket,schedule:cb=>{retry=cb;},cancel:()=>{}});
+ const client=makeClient();
+ client.connect(invitation);
+ ready();
+ const first=crypto.randomUUID();
+ const cast=spellId=>client.spellIntent({title:'Boule de feu',preview:{id:spellId,ability:'DEX',dc:16,type:'feu',failure:21,success:10,level:3,notes:'Zone'}});
+ const declarations=()=>sent.filter(message=>message.event?.type==='spell:intent').map(message=>message.event);
+ assert.equal(cast(first),true);
+ retry();
+ assert.deepEqual(declarations().map(event=>event.id),[first,first]);
+ client.disconnect();
+ const resumed=makeClient();
+ resumed.connect(invitation);
+ ready();
+ assert.deepEqual(declarations().map(event=>event.id),[first,first,first]);
+ receive({type:'ack',id:first});
+ retry();
+ assert.equal(declarations().length,3);
+ const second=crypto.randomUUID();
+ assert.equal(resumed.spellIntent({title:'Boule de feu',preview:{id:second,ability:'DEX',dc:16,type:'feu',failure:21,success:10,level:3,notes:'Zone'}}),true);
+ resumed.disconnect();
+ makeClient().connect(invitation);
+ ready('new-fight','epoch2');
+ assert.deepEqual(declarations().map(event=>event.id),[first,first,first,second]);
+});

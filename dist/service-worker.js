@@ -1,6 +1,6 @@
 const scope=new URL(self.registration.scope);
 const cachePrefix='foof-observatoire:'+scope.pathname+':';
-const CACHE=cachePrefix+'v1.2.5-mrc';
+const CACHE=cachePrefix+'v1.2.8-spell-replay';
 const indexURL=new URL('index.html',scope);
 const SHELL=[
  "./assets/sorts/absorption.webp",
