@@ -1,0 +1,43 @@
+:root{--soc-edge:#51405f;--soc-panel:linear-gradient(145deg,#241b31,#191322);--soc-accent:#e8c689;--soc-selected:#49355c}
+/* RPG Connect — Socle tablette 02. Presentation only, native state/callbacks. */
+.soc-icon{width:20px;height:20px;object-fit:contain;vertical-align:middle;flex:none;margin-right:3px}
+.soc-car{padding:7px;min-width:0;border:1px solid var(--soc-edge);border-radius:8px;background:var(--soc-panel);--rpg-car-border:var(--soc-edge);--rpg-car-surface:var(--soc-panel)}
+.soc-car .rpg-ds-characteristics-heading{font:600 11px/1.3 system-ui,sans-serif;letter-spacing:.03em;color:var(--soc-accent)}
+.soc-car .rpg-ds-characteristic button{color:inherit;background:var(--soc-panel);border:1px solid var(--soc-edge);border-radius:5px;font:inherit;font-size:10px}
+.soc-car .rpg-ds-characteristic button b{font-size:15px}
+.soc-manual{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.soc-roll{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.soc-roll>button{flex:1;min-width:44px;min-height:44px;font-size:11px;white-space:nowrap}
+.soc-roll>.soc-manual{flex:0 0 44px}
+.soc-roll [hidden],.soc-turn [hidden],[hidden].soc-context{display:none!important}
+.soc-states{display:flex;align-items:center;justify-content:flex-start;gap:6px;min-height:40px;grid-column:1/-1;border:1px solid var(--soc-edge);border-radius:6px;text-align:left;background:transparent;color:inherit;padding:5px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.soc-mainnav button{display:inline-flex;align-items:center;justify-content:center;gap:5px}
+.soc-mainnav button[aria-current=page]{border-color:var(--soc-accent);background:var(--soc-selected)}
+.soc-turn button,.soc-turn .turn-id,.soc-turn .damage-turn{min-height:44px;min-width:0;white-space:nowrap}
+.soc-turn button small{display:block;font-size:10px}
+.soc-turn [data-econ=action],.soc-turn [data-id=action]{border-color:#e4b64d;color:#f6d675}
+.soc-turn [data-econ=bonus],.soc-turn [data-id=bonus]{border-color:#4bc6e3;color:#9be5ff}
+.soc-turn [data-econ=reaction],.soc-turn [data-id=reaction]{border-color:#e879f9;color:#f0b4fa}
+.soc-turn .soc-next{color:#17120c;background:linear-gradient(135deg,#e1bb79,#a97b32);font-weight:bold;justify-content:center}
+.soc-pop{position:fixed;z-index:10060;display:grid;gap:5px;padding:8px;max-width:calc(100vw - 16px);min-width:165px;border:1px solid var(--soc-edge);border-radius:8px;background:var(--soc-panel);box-shadow:0 10px 24px #000b}
+.soc-pop button{min-height:44px;border:1px solid var(--soc-edge);border-radius:5px;background:transparent;color:inherit}
+.soc-hidden-native{display:none!important}
+@media(min-width:960px) and (orientation:landscape){
+ body .soc-top{display:grid!important;grid-template-columns:246px 444px minmax(0,1fr)!important;gap:7px!important;align-items:stretch!important;min-height:158px;margin-bottom:5px!important}
+ body .soc-mainnav{position:relative!important;top:auto!important;display:grid!important;grid-template-columns:repeat(5,minmax(0,1fr)) 74px!important;gap:4px!important;min-height:44px!important;margin:0 0 5px!important;padding:0!important;align-items:stretch!important}
+ body .soc-mainnav>button{min-height:44px!important;border-radius:6px!important;padding:4px!important;font-size:12px!important;margin:0!important;border:1px solid var(--soc-edge);background:var(--soc-panel)}
+ body #cc-turnbar-standard.soc-turn,body .soc-turn{position:relative!important;top:auto!important;display:grid!important;grid-template-columns:65px repeat(3,minmax(70px,1fr)) minmax(76px,.95fr) minmax(76px,.85fr) minmax(106px,1.3fr) minmax(66px,.8fr) minmax(124px,1.5fr)!important;gap:4px!important;margin:5px 0!important;padding:4px!important;align-items:stretch!important;min-height:54px}
+ body .soc-turn>button{padding:3px 4px!important;font-size:11px}
+ body .soc-context{display:flex!important;justify-content:flex-start!important;gap:5px!important;padding:0!important;margin:0 0 5px!important;background:transparent!important;border:0!important}
+ body .soc-context[hidden]{display:none!important}
+ body .soc-context>button{flex:0 1 auto!important;min-height:44px!important;width:auto!important;padding-inline:14px!important}
+}
+.soc-identity{padding:14px 10px;border:1px solid var(--soc-edge);border-radius:8px;background:var(--soc-panel)}
+.soc-identity img{width:58px;height:58px;object-fit:contain}.soc-identity h1{font-size:29px}
+.soc-vitals{border:1px solid var(--soc-edge);border-radius:8px;padding:5px;gap:4px;grid-template-columns:repeat(6,minmax(0,1fr))}
+.soc-vitals .stat{min-width:0;height:auto;min-height:38px;padding:4px}.soc-vitals .stat small{font-size:9px}.soc-vitals .stat strong{font-size:16px}
+.soc-vitals .soc-hp{grid-column:span 2}.soc-vitals .soc-temp{grid-column:span 2}.soc-health{padding:3px;font-size:11px;min-height:44px}.soc-vitals .soc-states{grid-column:1/-1}
+.soc-roll button.on{border-color:var(--soc-accent);background:#49355c;color:#fff}.soc-mainnav button.on{background:#49355c!important}
+.soc-context button{border:1px solid var(--soc-edge);color:#e8d7f0}.soc-context button.on{border-color:var(--soc-accent)}
+.soc-turn .soc-icon{width:17px;height:17px;margin-right:3px}.soc-turn .turn-resource{font-size:11px;line-height:1.2}
+@media(min-width:960px) and (orientation:landscape){.mock{gap:4px!important;padding:8px 12px!important}.soc-top{min-height:158px}.soc-turn{flex:none}.soc-mainnav{flex:none}.layout>.side{overflow:auto}.bottom{height:auto;min-height:28px;padding-top:2px}.bottom button{min-height:34px}.soc-car{min-height:158px}}
