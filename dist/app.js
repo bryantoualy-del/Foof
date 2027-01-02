@@ -18,6 +18,7 @@ const socialGroups={
 const socialDice=[...socialGroups.skills,...socialGroups.abilities];
 let network, tab='Combat', active='fouet', filter='all', query='', lastNotice=0, cleanup=0, stage, submitForm;
 const state=()=>store.getState(), view=()=>network?.view()??{targets:[]};
+window.FoofTablet={profile:()=>Object.entries(identity.scores).map(([id,score])=>({name:abilityNames[id],abbr:id,score,check:Math.floor((score-10)/2),save:identity.saves[id],saveProf:['INT','SAG'].includes(id)})),roll:(a,kind,mode)=>{const s=state();if(kind==='save'&&['FOR','DEX'].includes(a.abbr)&&s.statuses.some(x=>['Paralysé','Étourdi','Inconscient','Pétrifié'].includes(x))){message('JdS '+a.abbr,'Échec automatique · état actif');return;}if(kind==='save'&&a.abbr==='DEX'&&s.statuses.includes('Entravé'))mode=mode==='adv'?'normal':'dis';const result=store.run('roll',{kind,name:(kind==='save'?'JdS ':'Test ')+a.name,bonus:kind==='save'?a.save:a.check,mode}).result;if(kind==='save')message(result.title,result.summary);else window.CompanionSocialDice?.show({label:result.title,dice:result.roll.dice,bonus:result.bonus,total:result.total,mode:result.mode});render()},mode:()=>nextAttack.mode??state().style,setMode:m=>{nextAttack={...nextAttack,mode:m,manual:undefined};render()},state};
 const tabs=['Combat','Grimoire','Social','Groupe','Personnage','Inventaire','Notes'];
 const damageTypes=['acide','contondant','force','feu','foudre','froid','nécrotique','perforant','poison','psychique','radiant','tonnerre','tranchant'];
 const sharedSvgIcons=new Set(['boule','monstre','presti','suggestion','trait']);
@@ -564,10 +565,10 @@ function initiativeDialog(){
  }
  open('Initiative',modeForm(),f=>go('roll',{kind:'initiative',name:'Initiative',bonus:0,mode:f.get('mode'),manual:numeric(f,'manual')}),'Lancer le d20');
 }
-function health(){
+function health(initial='damage'){
  const s=state();
  open('Points de vie',`<p>${s.hp}/${s.max} PV · ${s.temp} PV temporaires</p>
- ${select('kind','Opération',[['damage','Appliquer des dégâts'],['heal','Appliquer un soin'],['health','Corriger les PV et PV temporaires']],'damage')}
+ ${select('kind','Opération',[['damage','Appliquer des dégâts'],['heal','Appliquer un soin'],['health','Corriger les PV et PV temporaires']],initial)}
  <div class="data-grid">${field('amount','Dégâts bruts / soin','type="number" min="0" max="999" value="0"')}${select('element','Type',[['','Non précisé'],...damageTypes.map(x=>[x,x])],'')}</div>
  <div class="data-grid">${check('resist','Résistance')}${check('vulnerable','Vulnérabilité')}${check('missile','Projectile magique')}${check('critical','Coup critique')}</div>
  <div class="data-grid">${field('hp','PV corrigés',`type="number" min="0" max="${s.max}" value="${s.hp}"`)}${field('temp','PV temporaires corrigés',`type="number" min="0" max="999" value="${s.temp}"`)}</div>`,f=>go(f.get('kind'),{amount:numeric(f,'amount'),element:f.get('element'),resist:f.has('resist'),vulnerable:f.has('vulnerable'),missile:f.has('missile'),critical:f.has('critical'),hp:numeric(f,'hp'),temp:numeric(f,'temp')}));
@@ -652,6 +653,9 @@ function action(cmd,id){
  case 'mrc-native-spell':open('Restaurer la fiche native ?', '<p>La définition personnalisée sera remplacée par la fiche initiale.</p>',()=>go('mrc-spell-native',{id,confirm:true}),'Restaurer');break;
  case 'mrc-retry':if(store.retry())message('Sauvegarde','État enregistré sur cet appareil.');else message('Sauvegarde indisponible',store.warning());break;
  case 'health':health();break;
+ case 'health-damage':health('damage');break;
+ case 'health-heal':health('heal');break;
+ case 'health-correct':health('health');break;
  case 'settings':settings();break;
  case 'connect':connection();break;
  case 'disconnect':network.disconnect();dialog.close();break;

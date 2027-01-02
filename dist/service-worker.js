@@ -1,8 +1,42 @@
 const scope=new URL(self.registration.scope);
 const cachePrefix='foof-observatoire:'+scope.pathname+':';
-const CACHE=cachePrefix+'v1.2.8-spell-replay';
+const CACHE=cachePrefix+'v1.2.9-tablet-02';
 const indexURL=new URL('index.html',scope);
 const SHELL=[
+ "./assets/icons/gold/v1.0.1/webp/characteristics/wisdom.webp",
+ "./assets/icons/gold/v1.0.1/webp/characteristics/charisma.webp",
+ "./assets/icons/gold/v1.0.1/webp/characteristics/dexterity.webp",
+ "./assets/icons/gold/v1.0.1/webp/characteristics/intelligence.webp",
+ "./assets/icons/gold/v1.0.1/webp/characteristics/strength.webp",
+ "./assets/icons/gold/v1.0.1/webp/characteristics/constitution.webp",
+ "./assets/icons/gold/v1.0.1/webp/actions/short-rest.webp",
+ "./assets/icons/gold/v1.0.1/webp/actions/long-rest.webp",
+ "./assets/icons/gold/v1.0.1/webp/actions/end-turn.webp",
+ "./assets/icons/gold/v1.0.1/webp/actions/attack.webp",
+ "./assets/icons/gold/v1.0.1/webp/actions/dash.webp",
+ "./assets/icons/gold/v1.0.1/webp/statistics/armor-class.webp",
+ "./assets/icons/gold/v1.0.1/webp/statistics/hp.webp",
+ "./assets/icons/gold/v1.0.1/webp/statistics/proficiency.webp",
+ "./assets/icons/gold/v1.0.1/webp/statistics/initiative.webp",
+ "./assets/icons/gold/v1.0.1/webp/statistics/spell-save-dc.webp",
+ "./assets/icons/gold/v1.0.1/webp/statistics/speed.webp",
+ "./assets/icons/shared/v1.0.0/action.economy.bonus.png",
+ "./assets/icons/shared/v1.0.0/nav.group.webp",
+ "./assets/icons/shared/v1.0.0/action.economy.main.png",
+ "./assets/icons/shared/v1.0.0/nav.social.webp",
+ "./assets/icons/shared/v1.0.0/nav.combat.png",
+ "./assets/icons/shared/v1.0.0/action.concentration.png",
+ "./assets/icons/shared/v1.0.0/ui.edit.webp",
+ "./assets/icons/shared/v1.0.0/ui.warning.webp",
+ "./assets/icons/shared/v1.0.0/nav.journal.webp",
+ "./assets/icons/shared/v1.0.0/action.economy.reaction.png",
+ "./assets/icons/shared/v1.0.0/ui.more.webp",
+ "./assets/icons/shared/v1.0.0/nav.grimoire.webp",
+ "./design-system/characteristics/v1.0.1/characteristics.css",
+ "./tablet-socle-common.js",
+ "./tablet-socle.js",
+ "./tablet-socle.css",
+
  "./assets/sorts/absorption.webp",
  "./assets/sorts/amis.webp",
  "./assets/sorts/armure.webp",
